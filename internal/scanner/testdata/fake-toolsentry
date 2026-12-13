@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in for the toolsentry CLI in unit tests. It records its
+# arguments, then behaves according to the document on stdin.
+printf '%s\n' "$@" > "$HOME/args"
+doc=$(cat)
+case "$doc" in
+  *crash*) echo "toolsentry: cannot parse input" >&2; exit 2 ;;
+  *finding*) echo '{"summary":{"files":1,"tools":1},"findings":[{"rule":"TS002","severity":"high"}]}'; exit 1 ;;
+  *) echo '{"summary":{"files":1,"tools":1},"findings":[]}' ;;
+esac
