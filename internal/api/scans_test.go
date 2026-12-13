@@ -14,7 +14,7 @@ const toolsentryScan = `{"kind": "toolsentry", "input": {"document": [{"name": "
 func TestScansRequireAuth(t *testing.T) {
 	ts := newTestServer(t)
 	for _, tok := range []string{"", "not-a-token"} {
-		if c := ts.do("POST", "/v1/scans", tok, toolsentryScan, nil); c != http.StatusUnauthorized {
+		if c := ts.do("GET", "/v1/scans", tok, nil, nil); c != http.StatusUnauthorized {
 			t.Errorf("token %q: status %d, want 401", tok, c)
 		}
 	}
@@ -68,5 +68,65 @@ func TestCreateScanWhenQueueIsDown(t *testing.T) {
 
 	if c := ts.do("POST", "/v1/scans", tok, toolsentryScan, nil); c != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", c)
+	}
+	var list listScansResponse
+	ts.do("GET", "/v1/scans", tok, nil, &list)
+	if len(list.Scans) != 1 || list.Scans[0].Status != store.StatusFailed {
+		t.Errorf("scan left behind as %+v, want one failed scan", list.Scans)
+	}
+}
+
+func TestGetAndCancelScanAreScopedToOwner(t *testing.T) {
+	ts := newTestServer(t)
+	dana := ts.signup("dana@example.com")
+	eve := ts.signup("eve@example.com")
+
+	var sc scanResponse
+	ts.do("POST", "/v1/scans", dana, toolsentryScan, &sc)
+	path := "/v1/scans/" + sc.ID.String()
+
+	if c := ts.do("GET", path, eve, nil, nil); c != http.StatusNotFound {
+		t.Errorf("other user GET: %d, want 404", c)
+	}
+	if c := ts.do("POST", path+"/cancel", eve, nil, nil); c != http.StatusNotFound {
+		t.Errorf("other user cancel: %d, want 404", c)
+	}
+	if c := ts.do("GET", "/v1/scans/not-a-uuid", dana, nil, nil); c != http.StatusNotFound {
+		t.Errorf("malformed id: %d, want 404", c)
+	}
+
+	var got scanResponse
+	if c := ts.do("POST", path+"/cancel", dana, nil, &got); c != http.StatusOK || got.Status != store.StatusCanceled {
+		t.Errorf("cancel: status %d, scan %+v", c, got)
+	}
+	if c := ts.do("POST", path+"/cancel", dana, nil, nil); c != http.StatusConflict {
+		t.Errorf("second cancel: %d, want 409", c)
+	}
+}
+
+func TestListScans(t *testing.T) {
+	ts := newTestServer(t)
+	tok := ts.signup("dana@example.com")
+	for range 3 {
+		ts.do("POST", "/v1/scans", tok, toolsentryScan, nil)
+	}
+
+	var page listScansResponse
+	if c := ts.do("GET", "/v1/scans?limit=2", tok, nil, &page); c != http.StatusOK {
+		t.Fatalf("status %d", c)
+	}
+	if len(page.Scans) != 2 || page.NextCursor == "" {
+		t.Fatalf("first page: %d scans, cursor %q", len(page.Scans), page.NextCursor)
+	}
+	var rest listScansResponse
+	ts.do("GET", "/v1/scans?limit=2&cursor="+page.NextCursor, tok, nil, &rest)
+	if len(rest.Scans) != 1 || rest.NextCursor != "" {
+		t.Errorf("second page: %d scans, cursor %q", len(rest.Scans), rest.NextCursor)
+	}
+
+	for _, q := range []string{"limit=0", "limit=101", "limit=x", "cursor=garbage"} {
+		if c := ts.do("GET", "/v1/scans?"+q, tok, nil, nil); c != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", q, c)
+		}
 	}
 }

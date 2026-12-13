@@ -36,6 +36,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/register", s.register)
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.createScan))
+	mux.HandleFunc("GET /v1/scans", s.requireAuth(s.listScans))
+	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))
+	mux.HandleFunc("POST /v1/scans/{id}/cancel", s.requireAuth(s.cancelScan))
 
 	var h http.Handler = mux
 	h = securityHeaders(h)

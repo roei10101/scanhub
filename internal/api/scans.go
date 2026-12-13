@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
+)
+
+const (
+	defaultPageSize = 20
+	maxPageSize     = 100
 )
 
 type scanResponse struct {
@@ -100,4 +106,84 @@ func (s *Server) kinds() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+type listScansResponse struct {
+	Scans      []scanResponse `json:"scans"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+}
+
+func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
+	limit := defaultPageSize
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxPageSize {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", maxPageSize))
+			return
+		}
+		limit = n
+	}
+	ctx := r.Context()
+	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), r.URL.Query().Get("cursor"), limit)
+	if errors.Is(err, store.ErrBadCursor) {
+		writeError(w, http.StatusBadRequest, "cursor is invalid")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	resp := listScansResponse{Scans: make([]scanResponse, 0, len(page.Scans)), NextCursor: page.Next}
+	for _, sc := range page.Scans {
+		resp.Scans = append(resp.Scans, toScanResponse(sc))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
+	id, ok := scanID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	scan, err := s.Store.GetScan(ctx, userIDFrom(ctx), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "scan not found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toScanResponse(scan))
+}
+
+func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
+	id, ok := scanID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	scan, err := s.Store.CancelScan(ctx, userIDFrom(ctx), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "scan not found")
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "only queued scans can be canceled")
+	case err != nil:
+		s.internalError(w, r, err)
+	default:
+		writeJSON(w, http.StatusOK, toScanResponse(scan))
+	}
+}
+
+func scanID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		// A malformed ID cannot exist, so this is a 404 like any other
+		// unknown scan rather than a 400 that hints at the format.
+		writeError(w, http.StatusNotFound, "scan not found")
+		return uuid.Nil, false
+	}
+	return id, true
 }
