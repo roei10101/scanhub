@@ -8,7 +8,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func init() { bcryptCost = bcrypt.MinCost }
+func init() { BcryptCost = bcrypt.MinCost }
 
 func TestHashAndCheckPassword(t *testing.T) {
 	h, err := HashPassword("correct horse battery")

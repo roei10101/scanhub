@@ -21,15 +21,16 @@ var ErrWeakPassword = fmt.Errorf("password must be %d to %d bytes", MinPasswordL
 // ErrBadCredentials means the password does not match.
 var ErrBadCredentials = errors.New("invalid email or password")
 
-// bcryptCost is a variable so tests can lower it.
-var bcryptCost = 12
+// BcryptCost is the bcrypt work factor for new hashes. Tests lower it
+// to bcrypt.MinCost; production code should leave it alone.
+var BcryptCost = 12
 
 // HashPassword validates and hashes a password.
 func HashPassword(password string) (string, error) {
 	if len(password) < MinPasswordLen || len(password) > MaxPasswordLen {
 		return "", ErrWeakPassword
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	h, err := bcrypt.GenerateFromPassword([]byte(password), BcryptCost)
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +48,7 @@ func CheckPassword(hash, password string) error {
 
 // dummyHash is compared against when a login names an unknown email, so
 // that response time does not reveal which emails are registered.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("scanhub-timing-equalizer"), bcryptCost)
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("scanhub-timing-equalizer"), BcryptCost)
 
 // CheckPasswordAgainstNothing burns the same time as CheckPassword and
 // always returns ErrBadCredentials.

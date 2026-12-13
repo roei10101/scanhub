@@ -11,11 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/roei10101/scanhub/internal/auth"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
 	"github.com/roei10101/scanhub/internal/testdb"
 )
+
+func init() {
+	// Signups hash a password; at the default cost that dominates the
+	// test run.
+	auth.BcryptCost = bcrypt.MinCost
+}
 
 type recordingQueue struct {
 	mu   sync.Mutex
