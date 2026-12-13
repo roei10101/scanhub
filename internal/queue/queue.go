@@ -4,7 +4,11 @@
 // moves a job onto its own processing list with BLMOVE, runs it, and
 // removes it with Ack. A job therefore always lives in exactly one
 // list, and if a consumer dies mid-job the job is still sitting in that
-// consumer's processing list.
+// consumer's processing list where RecoverStale can find it.
+//
+// Consumers prove they are alive by refreshing a heartbeat key with a
+// TTL. A processing list whose owner's heartbeat has expired belongs to
+// a dead consumer and its jobs are handed back.
 //
 // Delivery is at least once. The queue carries only IDs; the database
 // row is the source of truth and claiming it is idempotent.
@@ -13,6 +17,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -85,4 +90,42 @@ func (c *Consumer) Ack(ctx context.Context, id string) error {
 // consumer's unfinished jobs right away instead of waiting for the TTL.
 func (c *Consumer) Stop(ctx context.Context) error {
 	return c.q.rdb.Del(ctx, c.q.heartbeatKey(c.id)).Err()
+}
+
+// RecoverStale finds processing lists owned by consumers whose heartbeat
+// expired and returns their jobs to the pending list. Before each job is
+// moved, prepare is called with its ID; if prepare fails, the job is
+// left where it is and retried on the next call. It returns the number
+// of jobs moved.
+func (q *Queue) RecoverStale(ctx context.Context, prepare func(ctx context.Context, id string) error) (int, error) {
+	var moved int
+	iter := q.rdb.Scan(ctx, 0, q.processingKey("*"), 100).Iterator()
+	for iter.Next(ctx) {
+		key := iter.Val()
+		consumer := key[len(q.processingKey("")):]
+		alive, err := q.rdb.Exists(ctx, q.heartbeatKey(consumer)).Result()
+		if err != nil {
+			return moved, err
+		}
+		if alive == 1 {
+			continue
+		}
+		for {
+			id, err := q.rdb.LIndex(ctx, key, -1).Result()
+			if errors.Is(err, redis.Nil) {
+				break
+			}
+			if err != nil {
+				return moved, err
+			}
+			if err := prepare(ctx, id); err != nil {
+				return moved, fmt.Errorf("prepare job %s: %w", id, err)
+			}
+			if err := q.rdb.LMove(ctx, key, q.pendingKey(), "RIGHT", "LEFT").Err(); err != nil {
+				return moved, err
+			}
+			moved++
+		}
+	}
+	return moved, iter.Err()
 }

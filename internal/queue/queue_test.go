@@ -72,3 +72,54 @@ func TestDequeueTimesOut(t *testing.T) {
 		t.Errorf("got %v, want ErrEmpty", err)
 	}
 }
+
+func TestRecoverStaleSkipsLiveConsumers(t *testing.T) {
+	q, _ := newQueue(t)
+	ctx := context.Background()
+	live, dead := q.Consumer("live"), q.Consumer("dead")
+	if err := live.Heartbeat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"j1", "j2", "j3"} {
+		_ = q.Enqueue(ctx, id)
+	}
+	if _, err := live.Dequeue(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := dead.Dequeue(ctx, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var prepared []string
+	moved, err := q.RecoverStale(ctx, func(_ context.Context, id string) error {
+		prepared = append(prepared, id)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved != 2 || len(prepared) != 2 {
+		t.Errorf("moved %d (prepared %v), want the dead consumer's 2 jobs", moved, prepared)
+	}
+	if n, _ := q.Len(ctx); n != 2 {
+		t.Errorf("pending has %d jobs, want 2", n)
+	}
+}
+
+func TestRecoverStaleKeepsJobWhenPrepareFails(t *testing.T) {
+	q, rdb := newQueue(t)
+	ctx := context.Background()
+	_ = q.Enqueue(ctx, "j1")
+	if _, err := q.Consumer("dead").Dequeue(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	_, err := q.RecoverStale(ctx, func(context.Context, string) error { return errors.New("db down") })
+	if err == nil {
+		t.Fatal("expected the prepare error")
+	}
+	if n := rdb.LLen(ctx, q.processingKey("dead")).Val(); n != 1 {
+		t.Errorf("job left the processing list although prepare failed")
+	}
+}
