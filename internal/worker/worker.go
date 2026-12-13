@@ -1,0 +1,159 @@
+// Package worker takes scan jobs off the queue and runs them.
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/roei10101/scanhub/internal/queue"
+	"github.com/roei10101/scanhub/internal/scanner"
+	"github.com/roei10101/scanhub/internal/store"
+)
+
+// MaxAttempts is how many times a scan runs before a retryable error
+// becomes final.
+const MaxAttempts = 3
+
+// Store is the subset of store.Store the worker needs.
+type Store interface {
+	ClaimScan(ctx context.Context, id uuid.UUID) (store.Scan, error)
+	CompleteScan(ctx context.Context, id uuid.UUID, result json.RawMessage) error
+	FailScan(ctx context.Context, id uuid.UUID, msg string) error
+	RequeueScan(ctx context.Context, id uuid.UUID) error
+}
+
+// Consumer is the subset of queue.Consumer the worker needs.
+type Consumer interface {
+	Dequeue(ctx context.Context, timeout time.Duration) (string, error)
+	Ack(ctx context.Context, id string) error
+}
+
+// Enqueuer puts a job back on the queue for another attempt.
+type Enqueuer interface {
+	Enqueue(ctx context.Context, id string) error
+}
+
+// Worker runs scans.
+type Worker struct {
+	Store       Store
+	Consumer    Consumer
+	Queue       Enqueuer
+	Runners     scanner.Registry
+	Concurrency int
+	ScanTimeout time.Duration
+	Log         *slog.Logger
+
+	// PollTimeout is how long one Dequeue call blocks. Shorter values
+	// make shutdown faster at the cost of more Redis round trips.
+	PollTimeout time.Duration
+}
+
+// Run processes jobs until ctx is canceled, then waits for scans that
+// are already running to finish.
+func (w *Worker) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	for range w.Concurrency {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.loop(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+func (w *Worker) loop(ctx context.Context) {
+	poll := w.PollTimeout
+	if poll == 0 {
+		poll = 5 * time.Second
+	}
+	for ctx.Err() == nil {
+		id, err := w.Consumer.Dequeue(ctx, poll)
+		if errors.Is(err, queue.ErrEmpty) || ctx.Err() != nil {
+			continue
+		}
+		if err != nil {
+			w.Log.Error("dequeue failed", "err", err)
+			sleep(ctx, time.Second)
+			continue
+		}
+		// The scan itself must not be cut short by shutdown: finishing
+		// it is cheaper than redoing it. Its own timeout still applies.
+		w.Process(context.WithoutCancel(ctx), id)
+	}
+}
+
+// Process runs one job end to end and acknowledges it.
+func (w *Worker) Process(ctx context.Context, jobID string) {
+	log := w.Log.With("scan_id", jobID)
+	if err := w.process(ctx, jobID, log); err != nil {
+		// Leave the job un-acked: it stays in this consumer's
+		// processing list and is recovered later.
+		log.Error("processing failed, job kept for recovery", "err", err)
+		return
+	}
+	if err := w.Consumer.Ack(ctx, jobID); err != nil {
+		log.Error("ack failed", "err", err)
+	}
+}
+
+func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) error {
+	id, err := uuid.Parse(jobID)
+	if err != nil {
+		log.Warn("dropping malformed job id")
+		return nil
+	}
+	scan, err := w.Store.ClaimScan(ctx, id)
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+		// Canceled, deleted, or a duplicate delivery of a scan that
+		// already ran. Nothing to do.
+		log.Info("skipping job that is no longer queued", "reason", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("claim: %w", err)
+	}
+	log = log.With("kind", scan.Kind, "attempt", scan.Attempts)
+
+	runner, ok := w.Runners[string(scan.Kind)]
+	if !ok {
+		return w.Store.FailScan(ctx, id, fmt.Sprintf("no runner for scan kind %q", scan.Kind))
+	}
+
+	start := time.Now()
+	runCtx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
+	result, runErr := runner.Run(runCtx, scan.Input)
+	cancel()
+	log = log.With("duration_ms", time.Since(start).Milliseconds())
+
+	switch {
+	case runErr == nil:
+		log.Info("scan succeeded")
+		return w.Store.CompleteScan(ctx, id, result)
+	case scanner.IsPermanent(runErr) || scan.Attempts >= MaxAttempts:
+		log.Warn("scan failed", "err", runErr)
+		return w.Store.FailScan(ctx, id, runErr.Error())
+	default:
+		log.Warn("scan attempt failed, retrying", "err", runErr)
+		if err := w.Store.RequeueScan(ctx, id); err != nil {
+			return fmt.Errorf("requeue: %w", err)
+		}
+		return w.Queue.Enqueue(ctx, jobID)
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
