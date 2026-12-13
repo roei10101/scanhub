@@ -108,7 +108,7 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 	id, err := uuid.Parse(jobID)
 	if err != nil {
 		log.Warn("dropping malformed job id")
-		return nil
+		return nil //nolint:nilerr // acking drops the job, which is what we want
 	}
 	scan, err := w.Store.ClaimScan(ctx, id)
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {

@@ -122,7 +122,7 @@ func (i Injecteval) Run(ctx context.Context, raw json.RawMessage) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	report, readErr := os.ReadFile(filepath.Join(out, "report.json"))
+	report, readErr := os.ReadFile(filepath.Join(out, "report.json")) //nolint:gosec // G304: path is our own temp dir
 	switch {
 	case res.exitCode == 0 && readErr == nil:
 		if !json.Valid(report) {

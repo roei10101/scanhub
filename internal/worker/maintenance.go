@@ -62,7 +62,9 @@ func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeue
 func resetScan(ctx context.Context, st Requeuer, jobID string) error {
 	id, err := uuid.Parse(jobID)
 	if err != nil {
-		return nil
+		// Not a scan ID, so there is no row to reset. Let it move; the
+		// worker logs and drops malformed jobs.
+		return nil //nolint:nilerr // intentional, see above
 	}
 	err = st.RequeueScan(ctx, id)
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {

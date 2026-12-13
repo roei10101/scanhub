@@ -26,11 +26,11 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore { return &fakeStore{scans: map[uuid.UUID]*store.Scan{}} }
 
-func (f *fakeStore) add(kind store.Kind, status store.Status) uuid.UUID {
+func (f *fakeStore) add(status store.Status) uuid.UUID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	id := uuid.New()
-	f.scans[id] = &store.Scan{ID: id, Kind: kind, Status: status, Input: json.RawMessage(`{}`)}
+	f.scans[id] = &store.Scan{ID: id, Kind: store.KindToolsentry, Status: status, Input: json.RawMessage(`{}`)}
 	return id
 }
 
@@ -137,7 +137,7 @@ func newWorker(st *fakeStore, q *chanQueue, r scanner.Runner) *Worker {
 
 func TestProcessSuccess(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
-	id := st.add(store.KindToolsentry, store.StatusQueued)
+	id := st.add(store.StatusQueued)
 	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"findings":[]}`), nil
 	}))
@@ -155,7 +155,7 @@ func TestProcessSuccess(t *testing.T) {
 
 func TestProcessPermanentFailureIsNotRetried(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
-	id := st.add(store.KindToolsentry, store.StatusQueued)
+	id := st.add(store.StatusQueued)
 	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		return nil, scanner.Permanent(errors.New("bad input"))
 	}))
@@ -172,7 +172,7 @@ func TestProcessPermanentFailureIsNotRetried(t *testing.T) {
 
 func TestProcessRetriesUpToMaxAttempts(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
-	id := st.add(store.KindToolsentry, store.StatusQueued)
+	id := st.add(store.StatusQueued)
 	calls := 0
 	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		calls++
@@ -194,7 +194,7 @@ func TestProcessRetriesUpToMaxAttempts(t *testing.T) {
 
 func TestProcessSkipsCanceledScan(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
-	id := st.add(store.KindToolsentry, store.StatusCanceled)
+	id := st.add(store.StatusCanceled)
 	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		t.Error("runner called for a canceled scan")
 		return nil, nil
@@ -209,7 +209,7 @@ func TestProcessSkipsCanceledScan(t *testing.T) {
 
 func TestRunStopsOnCancelAndFinishesInFlightScan(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
-	id := st.add(store.KindToolsentry, store.StatusQueued)
+	id := st.add(store.StatusQueued)
 	started := make(chan struct{})
 	w := newWorker(st, q, runnerFunc(func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 		close(started)

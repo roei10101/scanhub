@@ -100,8 +100,7 @@ func (c *Consumer) Stop(ctx context.Context) error {
 func (q *Queue) RecoverStale(ctx context.Context, prepare func(ctx context.Context, id string) error) (int, error) {
 	var moved int
 	iter := q.rdb.Scan(ctx, 0, q.processingKey("*"), 100).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		consumer := key[len(q.processingKey("")):]
 		alive, err := q.rdb.Exists(ctx, q.heartbeatKey(consumer)).Result()
 		if err != nil {

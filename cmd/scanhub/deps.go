@@ -26,7 +26,7 @@ func openRedis(ctx context.Context, cfg config.Config) (*redis.Client, error) {
 	}
 	rdb := redis.NewClient(opts)
 	if err := rdb.Ping(ctx).Err(); err != nil {
-		rdb.Close()
+		_ = rdb.Close()
 		return nil, fmt.Errorf("connect to redis: %w", err)
 	}
 	return rdb, nil

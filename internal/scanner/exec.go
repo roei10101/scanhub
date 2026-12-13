@@ -42,7 +42,9 @@ type result struct {
 // A non-zero exit is not an error here; callers decide what each exit
 // code means for their scanner.
 func run(ctx context.Context, c command) (result, error) {
-	cmd := exec.CommandContext(ctx, c.bin, c.args...)
+	// bin comes from operator config and args are built by the runners
+	// from validated input; no shell is involved.
+	cmd := exec.CommandContext(ctx, c.bin, c.args...) //nolint:gosec // G204: see above
 	cmd.Dir = c.dir
 	cmd.Stdin = bytes.NewReader(c.stdin)
 	cmd.Env = buildEnv(c.dir, c.passEnv, os.Getenv)
@@ -117,9 +119,9 @@ func tail(stderr string) string {
 	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
 		s = s[i+1:]
 	}
-	const max = 300
-	if len(s) > max {
-		s = s[:max] + "…"
+	const limit = 300
+	if len(s) > limit {
+		s = s[:limit] + "…"
 	}
 	return s
 }

@@ -11,7 +11,7 @@ func TestResetScan(t *testing.T) {
 	st := newFakeStore()
 	ctx := context.Background()
 
-	running := st.add(store.KindToolsentry, store.StatusRunning)
+	running := st.add(store.StatusRunning)
 	if err := resetScan(ctx, st, running.String()); err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func TestResetScan(t *testing.T) {
 		t.Errorf("running scan is %s after reset, want queued", got.Status)
 	}
 
-	done := st.add(store.KindToolsentry, store.StatusSucceeded)
+	done := st.add(store.StatusSucceeded)
 	if err := resetScan(ctx, st, done.String()); err != nil {
 		t.Errorf("finished scan: %v, want nil so the job can move on", err)
 	}

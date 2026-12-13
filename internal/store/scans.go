@@ -13,6 +13,7 @@ import (
 // Kind names the scanner a scan runs.
 type Kind string
 
+// Supported scan kinds.
 const (
 	KindToolsentry Kind = "toolsentry"
 	KindInjecteval Kind = "injecteval"
@@ -24,6 +25,7 @@ const (
 //	queued -> canceled
 type Status string
 
+// Scan statuses.
 const (
 	StatusQueued    Status = "queued"
 	StatusRunning   Status = "running"

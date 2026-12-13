@@ -67,7 +67,7 @@ func loadMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 // Migrate applies every migration that has not run yet. Each migration
 // runs in its own transaction together with its bookkeeping row, so a
 // failure leaves the schema at the last good version.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err error) {
+func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	migrations, err := Migrations()
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err err
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLockID); err != nil {
+	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLockID); err != nil {
 		return nil, fmt.Errorf("take migration lock: %w", err)
 	}
 	defer func() {
@@ -87,7 +87,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err err
 		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrateLockID)
 	}()
 
-	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err = conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    integer PRIMARY KEY,
 		name       text NOT NULL,
 		applied_at timestamptz NOT NULL DEFAULT now()
@@ -108,6 +108,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err err
 		done[v] = true
 	}
 
+	var applied []string
 	for _, m := range migrations {
 		if done[m.Version] {
 			continue
