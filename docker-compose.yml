@@ -1,0 +1,70 @@
+# Local stack: Postgres, Redis, a one-shot migration, the API and a worker.
+#   docker compose up --build
+# The API listens on http://localhost:8080.
+
+x-scanhub-env: &scanhub-env
+  SCANHUB_DATABASE_URL: postgres://scanhub:scanhub@postgres:5432/scanhub?sslmode=disable
+  SCANHUB_REDIS_URL: redis://redis:6379/0
+  # Local development only. Generate a real one with: openssl rand -base64 48
+  SCANHUB_JWT_SECRET: ${SCANHUB_JWT_SECRET:-local-dev-secret-change-me-0123456789abcdef}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: scanhub
+      POSTGRES_PASSWORD: scanhub
+      POSTGRES_DB: scanhub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scanhub -d scanhub"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: { context: ., target: api }
+    command: ["migrate"]
+    environment: *scanhub-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., target: api }
+    environment: *scanhub-env
+    ports:
+      - "8080:8080"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., target: worker }
+    environment:
+      <<: *scanhub-env
+      # Set these to evaluate a real model with injecteval.
+      INJECTEVAL_API_KEY: ${INJECTEVAL_API_KEY:-}
+      INJECTEVAL_BASE_URL: ${INJECTEVAL_BASE_URL:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+    # Give in-flight scans time to finish on `docker compose down`.
+    stop_grace_period: 2m
+
+volumes:
+  pgdata:
+  redisdata:
