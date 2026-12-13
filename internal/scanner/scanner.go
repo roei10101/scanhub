@@ -40,3 +40,14 @@ func IsPermanent(err error) bool {
 type InputError struct{ Msg string }
 
 func (e *InputError) Error() string { return e.Msg }
+
+// Registry maps a scan kind to the runner that executes it.
+type Registry map[string]Runner
+
+// NewRegistry returns the runners for every supported kind.
+func NewRegistry(toolsentryBin, injectevalBin string) Registry {
+	return Registry{
+		"toolsentry": Toolsentry{Bin: toolsentryBin},
+		"injecteval": Injecteval{Bin: injectevalBin},
+	}
+}
