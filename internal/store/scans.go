@@ -119,3 +119,81 @@ func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, cursor string, 
 	page.Scans = scans
 	return page, nil
 }
+
+// ClaimScan moves a queued scan to running and counts the attempt. It
+// returns ErrConflict when the scan is no longer queued, for example
+// because the user canceled it while it waited, so the worker can drop
+// the job instead of running it.
+func (s *Store) ClaimScan(ctx context.Context, id uuid.UUID) (Scan, error) {
+	sc, err := scanRow(s.pool.QueryRow(ctx,
+		`UPDATE scans SET status = 'running', started_at = now(), attempts = attempts + 1
+		 WHERE id = $1 AND status = 'queued' RETURNING `+scanColumns, id))
+	if errors.Is(err, ErrNotFound) {
+		return Scan{}, s.missingOrConflict(ctx, id)
+	}
+	return sc, err
+}
+
+// CompleteScan stores the result of a running scan.
+func (s *Store) CompleteScan(ctx context.Context, id uuid.UUID, result json.RawMessage) error {
+	return s.finish(ctx, id, StatusSucceeded, result, "")
+}
+
+// FailScan marks a running scan as failed with a message for the user.
+func (s *Store) FailScan(ctx context.Context, id uuid.UUID, msg string) error {
+	return s.finish(ctx, id, StatusFailed, nil, msg)
+}
+
+func (s *Store) finish(ctx context.Context, id uuid.UUID, status Status, result json.RawMessage, msg string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE scans SET status = $2, result = $3, error = nullif($4, ''), finished_at = now()
+		 WHERE id = $1 AND status = 'running'`, id, status, result, msg)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return s.missingOrConflict(ctx, id)
+	}
+	return nil
+}
+
+// RequeueScan puts a running scan back in the queue after a transient
+// failure so another attempt can claim it.
+func (s *Store) RequeueScan(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE scans SET status = 'queued', started_at = NULL WHERE id = $1 AND status = 'running'`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return s.missingOrConflict(ctx, id)
+	}
+	return nil
+}
+
+// CancelScan cancels a scan that has not started yet.
+func (s *Store) CancelScan(ctx context.Context, userID, id uuid.UUID) (Scan, error) {
+	sc, err := scanRow(s.pool.QueryRow(ctx,
+		`UPDATE scans SET status = 'canceled', finished_at = now()
+		 WHERE id = $1 AND user_id = $2 AND status = 'queued' RETURNING `+scanColumns, id, userID))
+	if errors.Is(err, ErrNotFound) {
+		if _, getErr := s.GetScan(ctx, userID, id); getErr != nil {
+			return Scan{}, getErr
+		}
+		return Scan{}, ErrConflict
+	}
+	return sc, err
+}
+
+// missingOrConflict tells apart "no such scan" from "wrong state" after
+// a conditional update matched no rows.
+func (s *Store) missingOrConflict(ctx context.Context, id uuid.UUID) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM scans WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return ErrConflict
+}

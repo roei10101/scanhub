@@ -93,3 +93,74 @@ func TestListScansPaginates(t *testing.T) {
 		}
 	}
 }
+
+func TestScanLifecycle(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+
+	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claimed, err := s.ClaimScan(ctx, sc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.Status != store.StatusRunning || claimed.Attempts != 1 || claimed.StartedAt == nil {
+		t.Errorf("claimed: %+v", claimed)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("second claim: got %v, want ErrConflict", err)
+	}
+
+	if err := s.RequeueScan(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); err != nil {
+		t.Fatalf("claim after requeue: %v", err)
+	}
+
+	if err := s.CompleteScan(ctx, sc.ID, json.RawMessage(`{"findings": []}`)); err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.GetScan(ctx, u.ID, sc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != store.StatusSucceeded || done.Attempts != 2 || done.FinishedAt == nil {
+		t.Errorf("finished: %+v", done)
+	}
+	if err := s.FailScan(ctx, sc.ID, "late failure"); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("fail after success: got %v, want ErrConflict", err)
+	}
+}
+
+func TestCancelScan(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+	other := newUser(t, s, "other@example.com")
+
+	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelScan(ctx, other.ID, sc.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("cancel by another user: got %v, want ErrNotFound", err)
+	}
+	canceled, err := s.CancelScan(ctx, u.ID, sc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Status != store.StatusCanceled {
+		t.Errorf("status %s, want canceled", canceled.Status)
+	}
+	if _, err := s.CancelScan(ctx, u.ID, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("cancel twice: got %v, want ErrConflict", err)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("claim canceled scan: got %v, want ErrConflict", err)
+	}
+}
