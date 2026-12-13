@@ -197,3 +197,18 @@ func (s *Store) missingOrConflict(ctx context.Context, id uuid.UUID) error {
 	}
 	return ErrConflict
 }
+
+// AbandonScan fails a scan that never reached the queue, for example
+// because Redis was down when it was submitted.
+func (s *Store) AbandonScan(ctx context.Context, id uuid.UUID, msg string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE scans SET status = 'failed', error = $2, finished_at = now()
+		 WHERE id = $1 AND status = 'queued'`, id, msg)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return s.missingOrConflict(ctx, id)
+	}
+	return nil
+}
