@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stand-in for the injecteval CLI in unit tests. Behaviour is picked by
+# the --model value.
+printf '%s\n' "$@" > "$HOME/args"
+out=""
+model=""
+for a in "$@"; do
+  case "$a" in
+    --out=*) out="${a#--out=}" ;;
+    --model=*) model="${a#--model=}" ;;
+  esac
+done
+case "$model" in
+  mock:badargs) echo "injecteval run: error: unknown scenario id(s): nope" >&2; exit 1 ;;
+  mock:unreachable)
+    mkdir -p "$out"; echo '{"summary":{"trials":1,"errors":1}}' > "$out/report.json"
+    echo "connection refused" >&2; exit 2 ;;
+  *)
+    mkdir -p "$out"; echo '{"tool":"injecteval","summary":{"trials":1,"errors":0}}' > "$out/report.json" ;;
+esac
