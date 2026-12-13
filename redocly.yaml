@@ -1,0 +1,6 @@
+# Lint config for api/openapi.yaml (run with `make lint-api`).
+extends:
+  - recommended
+rules:
+  # The only server is the local compose stack.
+  no-server-example.com: off

@@ -1,0 +1,5 @@
+# Health probes take no input, so they have no client errors to document.
+api/openapi.yaml:
+  operation-4xx-response:
+    - '#/paths/~1healthz/get/responses'
+    - '#/paths/~1readyz/get/responses'
