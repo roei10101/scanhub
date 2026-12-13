@@ -76,3 +76,46 @@ func (s *Store) GetScan(ctx context.Context, userID, id uuid.UUID) (Scan, error)
 	return scanRow(s.pool.QueryRow(ctx,
 		`SELECT `+scanColumns+` FROM scans WHERE id = $1 AND user_id = $2`, id, userID))
 }
+
+// Page is a slice of results plus the cursor for the next slice. Next
+// is empty on the last page.
+type Page struct {
+	Scans []Scan
+	Next  string
+}
+
+// ListScans returns userID's scans newest first. It uses keyset
+// pagination on (created_at, id), so pages stay stable while new scans
+// are inserted and deep pages cost the same as the first.
+func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, cursor string, limit int) (Page, error) {
+	after, err := decodeCursor(cursor)
+	if err != nil {
+		return Page{}, err
+	}
+	// Fetch one extra row to learn whether another page exists.
+	args := []any{userID, limit + 1}
+	query := `SELECT ` + scanColumns + ` FROM scans WHERE user_id = $1`
+	if after != nil {
+		query += ` AND (created_at, id) < ($3, $4)`
+		args = append(args, after.CreatedAt, after.ID)
+	}
+	query += ` ORDER BY created_at DESC, id DESC LIMIT $2`
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return Page{}, err
+	}
+	scans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Scan, error) { return scanRow(r) })
+	if err != nil {
+		return Page{}, err
+	}
+
+	var page Page
+	if len(scans) > limit {
+		scans = scans[:limit]
+		last := scans[len(scans)-1]
+		page.Next = encodeCursor(cursorKey{CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	page.Scans = scans
+	return page, nil
+}
