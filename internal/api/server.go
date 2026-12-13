@@ -1,0 +1,64 @@
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/roei10101/scanhub/internal/auth"
+	"github.com/roei10101/scanhub/internal/scanner"
+	"github.com/roei10101/scanhub/internal/store"
+)
+
+// Enqueuer hands a scan ID to the workers.
+type Enqueuer interface {
+	Enqueue(ctx context.Context, id string) error
+}
+
+// Server holds the dependencies of the HTTP handlers.
+type Server struct {
+	Store         *store.Store
+	Queue         Enqueuer
+	Tokens        *auth.Tokens
+	Runners       scanner.Registry
+	MaxInputBytes int64
+	Log           *slog.Logger
+	// Ready reports whether downstream dependencies are reachable.
+	Ready func(ctx context.Context) error
+}
+
+// Handler returns the API with all middleware applied.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+
+	var h http.Handler = mux
+	h = securityHeaders(h)
+	h = recoverPanics(s.Log, h)
+	h = logRequests(s.Log, h)
+	h = requestID(h)
+	return h
+}
+
+// healthz answers as long as the process can serve HTTP. Orchestrators
+// use it to decide whether to restart the container.
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// readyz also checks Postgres and Redis. Failing it takes the instance
+// out of the load balancer without restarting it.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if s.Ready != nil {
+		if err := s.Ready(ctx); err != nil {
+			s.Log.Warn("readiness check failed", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "a dependency is unavailable")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
