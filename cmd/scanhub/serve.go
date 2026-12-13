@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/roei10101/scanhub/internal/api"
+	"github.com/roei10101/scanhub/internal/auth"
+	"github.com/roei10101/scanhub/internal/config"
+	"github.com/roei10101/scanhub/internal/queue"
+	"github.com/roei10101/scanhub/internal/scanner"
+	"github.com/roei10101/scanhub/internal/store"
+)
+
+const shutdownGrace = 15 * time.Second
+
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	pool, err := openPostgres(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	rdb, err := openRedis(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer rdb.Close()
+
+	srv := &api.Server{
+		Store:         store.New(pool),
+		Queue:         queue.New(rdb, queuePrefix),
+		Tokens:        auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
+		Runners:       scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
+		MaxInputBytes: cfg.MaxInputBytes,
+		Log:           log,
+		Ready: func(ctx context.Context) error {
+			if err := pool.Ping(ctx); err != nil {
+				return err
+			}
+			return rdb.Ping(ctx).Err()
+		},
+	}
+
+	httpSrv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10,
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.HTTPAddr)
+		errc <- httpSrv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+	defer cancel()
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
