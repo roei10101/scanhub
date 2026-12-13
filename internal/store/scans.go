@@ -1,0 +1,78 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Kind names the scanner a scan runs.
+type Kind string
+
+const (
+	KindToolsentry Kind = "toolsentry"
+	KindInjecteval Kind = "injecteval"
+)
+
+// Status is where a scan is in its lifecycle:
+//
+//	queued -> running -> succeeded | failed
+//	queued -> canceled
+type Status string
+
+const (
+	StatusQueued    Status = "queued"
+	StatusRunning   Status = "running"
+	StatusSucceeded Status = "succeeded"
+	StatusFailed    Status = "failed"
+	StatusCanceled  Status = "canceled"
+)
+
+// ErrConflict is returned when a scan is not in a state that allows the
+// requested transition, such as canceling a scan that already finished.
+var ErrConflict = errors.New("scan is not in a state that allows this")
+
+// Scan is one job and, once finished, its result.
+type Scan struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Kind       Kind
+	Status     Status
+	Input      json.RawMessage
+	Result     json.RawMessage
+	Error      string
+	Attempts   int
+	CreatedAt  time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+}
+
+const scanColumns = `id, user_id, kind, status, input, result, coalesce(error, ''),
+	attempts, created_at, started_at, finished_at`
+
+func scanRow(row pgx.Row) (Scan, error) {
+	var s Scan
+	err := row.Scan(&s.ID, &s.UserID, &s.Kind, &s.Status, &s.Input, &s.Result, &s.Error,
+		&s.Attempts, &s.CreatedAt, &s.StartedAt, &s.FinishedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Scan{}, ErrNotFound
+	}
+	return s, err
+}
+
+// CreateScan stores a new queued scan.
+func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, kind Kind, input json.RawMessage) (Scan, error) {
+	return scanRow(s.pool.QueryRow(ctx,
+		`INSERT INTO scans (user_id, kind, input) VALUES ($1, $2, $3) RETURNING `+scanColumns,
+		userID, kind, input))
+}
+
+// GetScan returns a scan owned by userID.
+func (s *Store) GetScan(ctx context.Context, userID, id uuid.UUID) (Scan, error) {
+	return scanRow(s.pool.QueryRow(ctx,
+		`SELECT `+scanColumns+` FROM scans WHERE id = $1 AND user_id = $2`, id, userID))
+}
