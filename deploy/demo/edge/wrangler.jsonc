@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "scanhub",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-14",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vpc_services": [
+    {
+      // Workers VPC service "scanhub-api": 127.0.0.1, HTTP port 18080 on
+      // the demo host, reached through the scanhub-demo tunnel.
+      "binding": "SCANHUB",
+      "service_id": "01a2739e-b3c7-7b31-b261-1853dc662651"
+    }
+  ]
+}

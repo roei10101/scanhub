@@ -8,7 +8,9 @@
 // only client address the API trusts for rate limiting, so any value the
 // caller sent is replaced.
 
-const UPSTREAM = "http://scanhub-api:8080";
+// The VPC service decides where requests go (127.0.0.1:18080 on the
+// demo host); the host here only fills in the Host header.
+const UPSTREAM = "http://scanhub-api";
 
 export default {
   async fetch(request, env) {
