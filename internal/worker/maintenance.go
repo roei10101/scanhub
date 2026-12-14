@@ -16,18 +16,25 @@ import (
 // workers that died.
 const RecoverInterval = 15 * time.Second
 
+// PromoteInterval is how often a worker moves retries whose backoff has
+// elapsed back onto the queue. It bounds how late a retry can start.
+const PromoteInterval = time.Second
+
 // Requeuer resets a scan that was running on a dead worker.
 type Requeuer interface {
 	RequeueScan(ctx context.Context, id uuid.UUID) error
 }
 
-// Maintain keeps this consumer's heartbeat fresh and periodically
-// returns orphaned jobs to the queue. It blocks until ctx is canceled.
+// Maintain keeps this consumer's heartbeat fresh, releases delayed
+// retries when they are due and periodically returns orphaned jobs to
+// the queue. It blocks until ctx is canceled.
 func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeuer, log *slog.Logger) {
 	beat := time.NewTicker(queue.HeartbeatTTL / 3)
 	defer beat.Stop()
 	sweep := time.NewTicker(RecoverInterval)
 	defer sweep.Stop()
+	promote := time.NewTicker(PromoteInterval)
+	defer promote.Stop()
 
 	heartbeat := func() {
 		if err := c.Heartbeat(ctx); err != nil && ctx.Err() == nil {
@@ -42,6 +49,10 @@ func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeue
 			return
 		case <-beat.C:
 			heartbeat()
+		case <-promote.C:
+			if _, err := q.PromoteDue(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Error("promoting due retries failed", "err", err)
+			}
 		case <-sweep.C:
 			n, err := q.RecoverStale(ctx, func(ctx context.Context, jobID string) error {
 				return resetScan(ctx, st, jobID)

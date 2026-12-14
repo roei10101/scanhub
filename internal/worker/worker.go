@@ -35,20 +35,25 @@ type Consumer interface {
 	Ack(ctx context.Context, id string) error
 }
 
-// Enqueuer puts a job back on the queue for another attempt.
-type Enqueuer interface {
-	Enqueue(ctx context.Context, id string) error
+// Scheduler puts a job back on the queue for another attempt once the
+// given time has come.
+type Scheduler interface {
+	EnqueueAt(ctx context.Context, id string, at time.Time) error
 }
 
 // Worker runs scans.
 type Worker struct {
 	Store       Store
 	Consumer    Consumer
-	Queue       Enqueuer
+	Queue       Scheduler
 	Runners     scanner.Registry
 	Concurrency int
 	ScanTimeout time.Duration
 	Log         *slog.Logger
+
+	// Retry spaces out attempts after a transient failure. The zero
+	// value retries immediately.
+	Retry Backoff
 
 	// PollTimeout is how long one Dequeue call blocks. Shorter values
 	// make shutdown faster at the cost of more Redis round trips.
@@ -141,11 +146,12 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 		log.Warn("scan failed", "err", runErr)
 		return w.Store.FailScan(ctx, id, runErr.Error())
 	default:
-		log.Warn("scan attempt failed, retrying", "err", runErr)
+		delay := w.Retry.Delay(scan.Attempts)
+		log.Warn("scan attempt failed, retrying", "err", runErr, "retry_in", delay)
 		if err := w.Store.RequeueScan(ctx, id); err != nil {
 			return fmt.Errorf("requeue: %w", err)
 		}
-		return w.Queue.Enqueue(ctx, jobID)
+		return w.Queue.EnqueueAt(ctx, jobID, time.Now().Add(delay))
 	}
 }
 

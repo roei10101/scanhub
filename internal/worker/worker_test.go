@@ -90,16 +90,25 @@ func (f *fakeStore) RequeueScan(_ context.Context, id uuid.UUID) error {
 	return err
 }
 
-// chanQueue is an in-memory queue and consumer.
+// chanQueue is an in-memory queue and consumer. Delayed jobs are
+// delivered right away; their due times are recorded for assertions.
 type chanQueue struct {
 	jobs  chan string
 	mu    sync.Mutex
 	acked []string
+	dueAt []time.Time
 }
 
 func newChanQueue() *chanQueue { return &chanQueue{jobs: make(chan string, 16)} }
 
 func (q *chanQueue) Enqueue(_ context.Context, id string) error { q.jobs <- id; return nil }
+
+func (q *chanQueue) EnqueueAt(ctx context.Context, id string, at time.Time) error {
+	q.mu.Lock()
+	q.dueAt = append(q.dueAt, at)
+	q.mu.Unlock()
+	return q.Enqueue(ctx, id)
+}
 
 func (q *chanQueue) Dequeue(ctx context.Context, timeout time.Duration) (string, error) {
 	select {
@@ -189,6 +198,33 @@ func TestProcessRetriesUpToMaxAttempts(t *testing.T) {
 	}
 	if got := st.get(id); got.Status != store.StatusFailed {
 		t.Errorf("status %s, want failed after the last attempt", got.Status)
+	}
+}
+
+func TestProcessBacksOffBeforeRetry(t *testing.T) {
+	st, q := newFakeStore(), newChanQueue()
+	id := st.add(store.StatusQueued)
+	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		return nil, errors.New("connection refused")
+	}))
+	w.Retry = Backoff{Base: time.Minute, Max: time.Hour}
+
+	before := time.Now()
+	w.Process(context.Background(), id.String())
+	w.Process(context.Background(), <-q.jobs)
+
+	if len(q.dueAt) != 2 {
+		t.Fatalf("scheduled %d retries, want 2", len(q.dueAt))
+	}
+	// Attempt 1 waits 30s-1m, attempt 2 waits 1m-2m.
+	if wait := q.dueAt[0].Sub(before); wait < 30*time.Second || wait > time.Minute+time.Second {
+		t.Errorf("first retry due in %v", wait)
+	}
+	if wait := q.dueAt[1].Sub(before); wait < time.Minute || wait > 2*time.Minute+time.Second {
+		t.Errorf("second retry due in %v", wait)
+	}
+	if got := st.get(id); got.Status != store.StatusQueued {
+		t.Errorf("scan is %s while waiting for its retry, want queued", got.Status)
 	}
 }
 
