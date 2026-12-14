@@ -101,7 +101,8 @@ for a non-OpenAI endpoint) before `docker compose up`.
 ## API
 
 The full contract is in [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1),
-also served by the running API at `/openapi.yaml`.
+also served by the running API at `/openapi.yaml` and rendered as an
+interactive reference at `/docs`.
 
 | Method | Path | |
 |---|---|---|
@@ -133,6 +134,10 @@ All settings are environment variables.
 | `SCANHUB_WORKER_CONCURRENCY` | `4` | Scans one worker runs in parallel |
 | `SCANHUB_RETRY_BASE_DELAY` | `5s` | First wait before retrying a transient failure |
 | `SCANHUB_RETRY_MAX_DELAY` | `2m` | Cap for the doubling retry wait |
+| `SCANHUB_RATE_AUTH` | `10/1m` | Register and login calls per client IP |
+| `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user |
+| `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
+| `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
 | `SCANHUB_TOOLSENTRY_BIN` | `toolsentry` | Scanner executables |
 | `SCANHUB_INJECTEVAL_BIN` | `injecteval` | |
 | `INJECTEVAL_API_KEY`, `INJECTEVAL_BASE_URL` | | Passed to injecteval only |
@@ -219,6 +224,9 @@ before it expires; see the roadmap.
   cannot be pointed at internal hosts.
 - Limits on request size, scan input size, scanner runtime, scanner output
   and page size.
+- Rate limits in Redis, shared by every API instance: login and
+  registration per client IP, scan submission per user. If Redis is down
+  the limiter lets requests through rather than locking everyone out.
 - The API image is distroless and non-root; only the worker image contains
   Python and the scanners.
 
