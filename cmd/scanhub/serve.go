@@ -11,6 +11,7 @@ import (
 	"github.com/roei10101/scanhub/internal/auth"
 	"github.com/roei10101/scanhub/internal/config"
 	"github.com/roei10101/scanhub/internal/queue"
+	"github.com/roei10101/scanhub/internal/ratelimit"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
 )
@@ -30,12 +31,16 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer rdb.Close()
 
 	srv := &api.Server{
-		Store:         store.New(pool),
-		Queue:         queue.New(rdb, queuePrefix),
-		Tokens:        auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
-		Runners:       scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
-		MaxInputBytes: cfg.MaxInputBytes,
-		Log:           log,
+		Store:          store.New(pool),
+		Queue:          queue.New(rdb, queuePrefix),
+		Tokens:         auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
+		Runners:        scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
+		MaxInputBytes:  cfg.MaxInputBytes,
+		Limiter:        ratelimit.New(rdb, "scanhub:ratelimit"),
+		AuthRate:       cfg.AuthRate,
+		ScanRate:       cfg.ScanRate,
+		ClientIPHeader: cfg.ClientIPHeader,
+		Log:            log,
 		Ready: func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {
 				return err
