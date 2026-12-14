@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/roei10101/scanhub/internal/store"
 	"github.com/roei10101/scanhub/internal/testdb"
@@ -162,5 +163,43 @@ func TestCancelScan(t *testing.T) {
 	}
 	if _, err := s.ClaimScan(ctx, sc.ID); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("claim canceled scan: got %v, want ErrConflict", err)
+	}
+}
+
+func TestPurgeFinished(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "purge@example.com")
+	input := json.RawMessage(`{}`)
+
+	done, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+	if _, err := s.ClaimScan(ctx, done.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteScan(ctx, done.ID, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	canceled, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+	if _, err := s.CancelScan(ctx, u.ID, canceled.ID); err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+
+	// A cutoff in the past keeps everything.
+	if n, err := s.PurgeFinished(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("purge with old cutoff: n=%d err=%v, want 0", n, err)
+	}
+	n, err := s.PurgeFinished(ctx, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("purged %d scans, want the finished and the canceled one", n)
+	}
+	if _, err := s.GetScan(ctx, u.ID, queued.ID); err != nil {
+		t.Errorf("queued scan was removed: %v", err)
+	}
+	if _, err := s.GetScan(ctx, u.ID, done.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("finished scan still there: %v", err)
 	}
 }

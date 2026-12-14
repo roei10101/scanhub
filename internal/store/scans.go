@@ -214,3 +214,16 @@ func (s *Store) AbandonScan(ctx context.Context, id uuid.UUID, msg string) error
 	}
 	return nil
 }
+
+// PurgeFinished deletes scans that reached a final state before cutoff
+// and reports how many it removed. Queued and running scans are never
+// touched, however old.
+func (s *Store) PurgeFinished(ctx context.Context, cutoff time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM scans
+		 WHERE status IN ('succeeded', 'failed', 'canceled') AND finished_at < $1`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
