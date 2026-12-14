@@ -15,6 +15,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Redis-backed job queue with per-worker processing lists, heartbeats and
   recovery of jobs from crashed workers.
 - Worker with bounded retries for transient failures and graceful shutdown.
+- Exponential backoff with jitter between retry attempts, configured with
+  `SCANHUB_RETRY_BASE_DELAY` and `SCANHUB_RETRY_MAX_DELAY` (#1).
 - Embedded SQL migrations behind a Postgres advisory lock (`scanhub migrate`).
 - OpenAPI 3.1 document served at `/openapi.yaml`, tested against the router.
 - Liveness and readiness probes, request IDs and structured JSON logs.

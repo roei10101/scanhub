@@ -131,6 +131,8 @@ All settings are environment variables.
 | `SCANHUB_MAX_INPUT_BYTES` | `1048576` | Largest accepted scan input |
 | `SCANHUB_SCAN_TIMEOUT` | `2m` | Hard limit for one scan run |
 | `SCANHUB_WORKER_CONCURRENCY` | `4` | Scans one worker runs in parallel |
+| `SCANHUB_RETRY_BASE_DELAY` | `5s` | First wait before retrying a transient failure |
+| `SCANHUB_RETRY_MAX_DELAY` | `2m` | Cap for the doubling retry wait |
 | `SCANHUB_TOOLSENTRY_BIN` | `toolsentry` | Scanner executables |
 | `SCANHUB_INJECTEVAL_BIN` | `injecteval` | |
 | `INJECTEVAL_API_KEY`, `INJECTEVAL_BASE_URL` | | Passed to injecteval only |
@@ -143,7 +145,7 @@ API and worker start.
 ```text
 queued ──claim──▶ running ──▶ succeeded
   │                  │  └────▶ failed     (permanent error or 3rd attempt)
-  │                  └─retry─▶ queued     (transient error)
+  │                  └─retry─▶ queued     (transient error, after a backoff)
   └──cancel──▶ canceled
 ```
 
@@ -160,7 +162,12 @@ queued ──claim──▶ running ──▶ succeeded
 4. The scanner runs as a child process with a deadline, capped output and a
    minimal environment. The result is stored, and only then is the job
    acknowledged (removed from the processing list).
-5. Every worker refreshes a heartbeat key with a TTL. If a worker dies, its
+5. A transient failure puts the scan back to `queued` and parks the job in
+   a Redis sorted set scored by its retry time. The wait doubles per
+   attempt with random jitter, so scans that failed together do not all
+   retry in the same second. Workers move due jobs back to the pending
+   list once a second.
+6. Every worker refreshes a heartbeat key with a TTL. If a worker dies, its
    heartbeat expires, another worker finds the orphaned processing list,
    resets those scans to `queued` and puts them back on the queue.
 
@@ -168,10 +175,10 @@ Delivery is at least once; the claim makes processing effectively once.
 
 ## Design decisions and trade-offs
 
-**Redis lists instead of a job framework.** The queue is about 130 lines on
-`BLMOVE`, `LREM` and a heartbeat key, and the reliability story fits in five
-bullet points above. A framework would add retries and scheduling I do not
-need yet and hide the part that matters. Redis Streams with consumer groups
+**Redis lists instead of a job framework.** The queue is under 200 lines on
+`BLMOVE`, `LREM`, a sorted set for delayed retries and a heartbeat key, and
+the reliability story fits in the six steps above. A framework would add
+features I do not need yet and hide the part that matters. Redis Streams with consumer groups
 would also work; lists were simpler to reason about for one job type.
 
 **Postgres decides every state change.** Transitions are single conditional
