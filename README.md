@@ -8,7 +8,7 @@
 jobs.** Submit an MCP tool list or a model to evaluate, get a job ID back
 immediately, and fetch the report when a worker has finished it.
 
-**Live demo:** [scanhub.roei10101.workers.dev](https://scanhub.roei10101.workers.dev/docs)
+**Live demo:** [scanhub.roeiduenyas.dev](https://scanhub.roeiduenyas.dev/docs)
 (interactive API reference; register, log in and submit scans from the
 browser). It runs the [demo stack](deploy/demo) with rate limits on and
 keeps finished scans for 7 days. injecteval runs against the `mock:*`
@@ -243,7 +243,7 @@ with no open ports:
 
 ```mermaid
 flowchart LR
-    user([Browser / curl]) -->|HTTPS| edge[Cloudflare Worker<br/>workers.dev]
+    user([Browser / curl]) -->|HTTPS| edge[Cloudflare Worker<br/>scanhub.roeiduenyas.dev]
     edge -->|Workers VPC| tunnel[cloudflared]
     subgraph host [Demo host, no inbound ports]
         tunnel -->|127.0.0.1:18080| api[scanhub serve]
