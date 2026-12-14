@@ -22,7 +22,7 @@ const (
 // Status is where a scan is in its lifecycle:
 //
 //	queued -> running -> succeeded | failed
-//	queued -> canceled
+//	queued | running -> canceled
 type Status string
 
 // Scan statuses.
@@ -173,11 +173,14 @@ func (s *Store) RequeueScan(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// CancelScan cancels a scan that has not started yet.
+// CancelScan cancels a scan that is queued or running and returns
+// ErrConflict once it has finished. The row is final from here on: a
+// worker still running the scan fails to store its outcome and drops
+// the job, so stopping the scanner process early only saves work.
 func (s *Store) CancelScan(ctx context.Context, userID, id uuid.UUID) (Scan, error) {
 	sc, err := scanRow(s.pool.QueryRow(ctx,
 		`UPDATE scans SET status = 'canceled', finished_at = now()
-		 WHERE id = $1 AND user_id = $2 AND status = 'queued' RETURNING `+scanColumns, id, userID))
+		 WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'running') RETURNING `+scanColumns, id, userID))
 	if errors.Is(err, ErrNotFound) {
 		if _, getErr := s.GetScan(ctx, userID, id); getErr != nil {
 			return Scan{}, getErr

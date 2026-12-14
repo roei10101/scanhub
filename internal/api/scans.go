@@ -169,7 +169,7 @@ func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "scan not found")
 	case errors.Is(err, store.ErrConflict):
-		writeError(w, http.StatusConflict, "only queued scans can be canceled")
+		writeError(w, http.StatusConflict, "scan has already finished")
 	case err != nil:
 		s.internalError(w, r, err)
 	default:

@@ -166,6 +166,48 @@ func TestCancelScan(t *testing.T) {
 	}
 }
 
+func TestCancelRunningScan(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+
+	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	canceled, err := s.CancelScan(ctx, u.ID, sc.ID)
+	if err != nil {
+		t.Fatalf("cancel running scan: %v", err)
+	}
+	if canceled.Status != store.StatusCanceled || canceled.FinishedAt == nil {
+		t.Errorf("canceled: %+v", canceled)
+	}
+	// The worker that was running it must not overwrite the cancel.
+	if err := s.CompleteScan(ctx, sc.ID, json.RawMessage(`{}`)); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("complete after cancel: got %v, want ErrConflict", err)
+	}
+	if err := s.RequeueScan(ctx, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("requeue after cancel: got %v, want ErrConflict", err)
+	}
+
+	done, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimScan(ctx, done.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailScan(ctx, done.ID, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelScan(ctx, u.ID, done.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("cancel finished scan: got %v, want ErrConflict", err)
+	}
+}
+
 func TestPurgeFinished(t *testing.T) {
 	s := store.New(testdb.New(t))
 	ctx := context.Background()
