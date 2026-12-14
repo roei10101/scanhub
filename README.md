@@ -134,6 +134,7 @@ All settings are environment variables.
 | `SCANHUB_JWT_SECRET` | *required* | At least 32 bytes; `openssl rand -base64 48` |
 | `SCANHUB_REDIS_URL` | `redis://localhost:6379/0` | |
 | `SCANHUB_HTTP_ADDR` | `:8080` | API listen address |
+| `SCANHUB_METRICS_ADDR` | off | Prometheus listener, e.g. `127.0.0.1:9090`; keep it private |
 | `SCANHUB_TOKEN_TTL` | `1h` | Access token lifetime |
 | `SCANHUB_MAX_INPUT_BYTES` | `1048576` | Largest accepted scan input |
 | `SCANHUB_SCAN_TIMEOUT` | `2m` | Hard limit for one scan run |
@@ -150,6 +151,24 @@ All settings are environment variables.
 
 `scanhub migrate` applies migrations and exits; Compose runs it before the
 API and worker start.
+
+### Metrics
+
+With `SCANHUB_METRICS_ADDR` set, `scanhub serve` and `scanhub worker` each
+serve `GET /metrics` on that address, separate from the API port:
+
+| Metric | Labels | |
+|---|---|---|
+| `scanhub_http_request_duration_seconds` | `route`, `code` | Histogram; `route` is the mux pattern, never the raw path |
+| `scanhub_scans_finished_total` | `kind`, `outcome` | `succeeded` or `failed`, counted once the result is stored |
+| `scanhub_scan_duration_seconds` | `kind` | Histogram of single attempts |
+| `scanhub_scan_retries_total` | `kind` | Transient failures sent back for another attempt |
+| `scanhub_recovered_jobs_total` | | Jobs taken back from workers that died |
+| `scanhub_queue_pending_jobs`, `scanhub_queue_delayed_jobs` | | Read from Redis on each scrape |
+
+The queue gauges describe the shared queue, so every process reports the
+same value: aggregate them with `max()`, not `sum()`. If Redis is down they
+are left out of the scrape instead of reading as zero.
 
 ## How a scan moves through the system
 
@@ -292,12 +311,10 @@ internal/e2e        API + queue + worker + database together
 
 ## Limitations and roadmap
 
-- Retries are immediate; exponential backoff via a Redis sorted set is next.
-- No token revocation or refresh tokens yet.
-- No per-user rate limiting or quotas.
-- Running scans cannot be canceled, only queued ones.
-- No metrics endpoint yet (Prometheus counters for queue depth and scan
-  outcomes are planned).
+- No token revocation or refresh tokens yet (#9).
+- Running scans cannot be canceled, only queued ones (#10).
+- Rate limits are fixed windows per IP or user; there are no long-term
+  quotas.
 
 ## License
 

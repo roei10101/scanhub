@@ -20,6 +20,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rate limits shared through Redis: registration and login per client IP,
   scan submission per user, answered with `429` and `Retry-After`
   (`SCANHUB_RATE_AUTH`, `SCANHUB_RATE_SCANS`, `SCANHUB_CLIENT_IP_HEADER`) (#7).
+- Prometheus metrics on a separate listener (`SCANHUB_METRICS_ADDR`):
+  request durations by route, scan outcomes, attempt durations, retries,
+  recovered jobs and queue depth (#8).
 - `SCANHUB_RETENTION` to delete finished scans after a set time.
 - Interactive API reference at `/docs`.
 - `deploy/demo`: a hardened Compose stack, pull-based deploys with a
