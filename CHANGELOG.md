@@ -23,6 +23,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Prometheus metrics on a separate listener (`SCANHUB_METRICS_ADDR`):
   request durations by route, scan outcomes, attempt durations, retries,
   recovered jobs and queue depth (#8).
+- Canceling a running scan: the worker running it is notified over Redis
+  pub/sub and kills the scanner's process group (#10).
 - `SCANHUB_RETENTION` to delete finished scans after a set time.
 - Interactive API reference at `/docs`.
 - `deploy/demo`: a hardened Compose stack, pull-based deploys with a

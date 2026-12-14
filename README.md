@@ -117,7 +117,7 @@ interactive reference at `/docs`.
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=` | Your scans, newest first, cursor-paginated |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
-| `POST` | `/v1/scans/{id}/cancel` | Cancel a scan that has not started |
+| `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
@@ -175,7 +175,8 @@ are left out of the scrape instead of reading as zero.
 ```text
 queued ──claim──▶ running ──▶ succeeded
   │                  │  └────▶ failed     (permanent error or 3rd attempt)
-  │                  └─retry─▶ queued     (transient error, after a backoff)
+  │                  ├─retry─▶ queued     (transient error, after a backoff)
+  │                  └─cancel▶ canceled   (scanner process group killed)
   └──cancel──▶ canceled
 ```
 
@@ -200,6 +201,11 @@ queued ──claim──▶ running ──▶ succeeded
 6. Every worker refreshes a heartbeat key with a TTL. If a worker dies, its
    heartbeat expires, another worker finds the orphaned processing list,
    resets those scans to `queued` and puts them back on the queue.
+7. Canceling a running scan marks the row `canceled` first, then publishes
+   the ID on a Redis pub/sub channel. The worker holding it kills the
+   scanner's process group and acks the job. If the message is lost, the
+   worker finds the row no longer `running` when it stores the outcome and
+   drops the job then, so a cancel never depends on pub/sub delivery.
 
 Delivery is at least once; the claim makes processing effectively once.
 
@@ -207,7 +213,7 @@ Delivery is at least once; the claim makes processing effectively once.
 
 **Redis lists instead of a job framework.** The queue is under 200 lines on
 `BLMOVE`, `LREM`, a sorted set for delayed retries and a heartbeat key, and
-the reliability story fits in the six steps above. A framework would add
+the reliability story fits in the steps above. A framework would add
 features I do not need yet and hide the part that matters. Redis Streams with consumer groups
 would also work; lists were simpler to reason about for one job type.
 
@@ -312,7 +318,6 @@ internal/e2e        API + queue + worker + database together
 ## Limitations and roadmap
 
 - No token revocation or refresh tokens yet (#9).
-- Running scans cannot be canceled, only queued ones (#10).
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
 

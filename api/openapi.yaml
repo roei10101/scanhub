@@ -188,7 +188,11 @@ paths:
       - $ref: "#/components/parameters/ScanID"
     post:
       tags: [scans]
-      summary: Cancel a scan that has not started
+      summary: Cancel a queued or running scan
+      description: |
+        A queued scan never starts. A running scan is marked canceled right
+        away and its scanner process is stopped; any result it produces
+        after that is discarded.
       operationId: cancelScan
       responses:
         "200":
@@ -199,7 +203,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: The scan is already running or finished.
+          description: The scan has already finished.
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
