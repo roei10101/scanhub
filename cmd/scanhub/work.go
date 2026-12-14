@@ -37,6 +37,13 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	st := store.New(pool)
 	q := queue.New(rdb, queuePrefix)
 	consumer := q.Consumer(consumerID)
+	m, stopMetrics, err := startMetrics(ctx, cfg.MetricsAddr, q, log)
+	if err != nil {
+		return err
+	}
+	// Deferred so the final counts stay scrapeable until the worker
+	// has fully stopped.
+	defer stopMetrics(context.WithoutCancel(ctx))
 
 	w := &worker.Worker{
 		Store:       st,
@@ -46,6 +53,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Concurrency: cfg.WorkerConcurrency,
 		ScanTimeout: cfg.ScanTimeout,
 		Retry:       worker.Backoff{Base: cfg.RetryBaseDelay, Max: cfg.RetryMaxDelay},
+		Metrics:     m,
 		Log:         log,
 	}
 
@@ -54,7 +62,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		worker.Maintain(maintainCtx, q, consumer, st, nil, log)
+		worker.Maintain(maintainCtx, q, consumer, st, m, log)
 	}()
 	if cfg.Retention > 0 {
 		wg.Add(1)

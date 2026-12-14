@@ -30,9 +30,16 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer rdb.Close()
 
+	q := queue.New(rdb, queuePrefix)
+	m, stopMetrics, err := startMetrics(ctx, cfg.MetricsAddr, q, log)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics(context.WithoutCancel(ctx))
+
 	srv := &api.Server{
 		Store:          store.New(pool),
-		Queue:          queue.New(rdb, queuePrefix),
+		Queue:          q,
 		Tokens:         auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
 		Runners:        scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
 		MaxInputBytes:  cfg.MaxInputBytes,
@@ -40,6 +47,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		AuthRate:       cfg.AuthRate,
 		ScanRate:       cfg.ScanRate,
 		ClientIPHeader: cfg.ClientIPHeader,
+		Metrics:        m,
 		Log:            log,
 		Ready: func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {
