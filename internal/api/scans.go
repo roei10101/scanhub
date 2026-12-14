@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,7 +174,23 @@ func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		s.notifyCanceled(ctx, id)
 		writeJSON(w, http.StatusOK, toScanResponse(scan))
+	}
+}
+
+// notifyCanceled asks the workers to stop the scan in case one is
+// running it. The scan may have been queued, or a worker may have
+// claimed it a moment ago, so the message is sent either way; workers
+// ignore jobs they do not hold. A failed publish is only logged: the
+// row is already canceled, and the worker drops the attempt's outcome
+// when it tries to store it.
+func (s *Server) notifyCanceled(ctx context.Context, id uuid.UUID) {
+	if s.Cancels == nil {
+		return
+	}
+	if err := s.Cancels.PublishCancel(ctx, id.String()); err != nil {
+		s.Log.Warn("could not notify workers of a cancel", "scan_id", id, "err", err)
 	}
 }
 

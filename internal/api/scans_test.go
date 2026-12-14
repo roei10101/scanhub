@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -101,6 +102,45 @@ func TestGetAndCancelScanAreScopedToOwner(t *testing.T) {
 	}
 	if c := ts.do("POST", path+"/cancel", dana, nil, nil); c != http.StatusConflict {
 		t.Errorf("second cancel: %d, want 409", c)
+	}
+}
+
+func TestCancelRunningScanNotifiesWorkers(t *testing.T) {
+	ts := newTestServer(t)
+	dana := ts.signup("dana@example.com")
+
+	var sc scanResponse
+	ts.do("POST", "/v1/scans", dana, toolsentryScan, &sc)
+	if _, err := ts.store.ClaimScan(context.Background(), sc.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var got scanResponse
+	if c := ts.do("POST", "/v1/scans/"+sc.ID.String()+"/cancel", dana, nil, &got); c != http.StatusOK {
+		t.Fatalf("cancel running scan: %d, want 200", c)
+	}
+	if got.Status != store.StatusCanceled {
+		t.Errorf("status %s, want canceled", got.Status)
+	}
+	if len(ts.queue.canceled) != 1 || ts.queue.canceled[0] != sc.ID.String() {
+		t.Errorf("published cancels %v, want [%s]", ts.queue.canceled, sc.ID)
+	}
+}
+
+func TestCancelSucceedsWhenNotifyFails(t *testing.T) {
+	ts := newTestServer(t)
+	dana := ts.signup("dana@example.com")
+
+	var sc scanResponse
+	ts.do("POST", "/v1/scans", dana, toolsentryScan, &sc)
+	ts.queue.fail = errors.New("redis down")
+
+	var got scanResponse
+	if c := ts.do("POST", "/v1/scans/"+sc.ID.String()+"/cancel", dana, nil, &got); c != http.StatusOK {
+		t.Fatalf("cancel: %d, want 200 since the row is the record", c)
+	}
+	if got.Status != store.StatusCanceled {
+		t.Errorf("status %s, want canceled", got.Status)
 	}
 }
 

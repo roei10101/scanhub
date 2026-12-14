@@ -19,10 +19,19 @@ type Enqueuer interface {
 	Enqueue(ctx context.Context, id string) error
 }
 
+// CancelPublisher tells the workers that a scan was canceled, so the
+// one running it can stop the scanner.
+type CancelPublisher interface {
+	PublishCancel(ctx context.Context, id string) error
+}
+
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
-	Store         *store.Store
-	Queue         Enqueuer
+	Store *store.Store
+	Queue Enqueuer
+	// Cancels notifies workers of canceled scans. Nil means a running
+	// scan finishes its attempt before the cancel takes effect.
+	Cancels       CancelPublisher
 	Tokens        *auth.Tokens
 	Runners       scanner.Registry
 	MaxInputBytes int64

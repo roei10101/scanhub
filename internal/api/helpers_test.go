@@ -26,9 +26,10 @@ func init() {
 }
 
 type recordingQueue struct {
-	mu   sync.Mutex
-	ids  []string
-	fail error
+	mu       sync.Mutex
+	ids      []string
+	canceled []string
+	fail     error
 }
 
 func (q *recordingQueue) Enqueue(_ context.Context, id string) error {
@@ -41,24 +42,37 @@ func (q *recordingQueue) Enqueue(_ context.Context, id string) error {
 	return nil
 }
 
+func (q *recordingQueue) PublishCancel(_ context.Context, id string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.fail != nil {
+		return q.fail
+	}
+	q.canceled = append(q.canceled, id)
+	return nil
+}
+
 type testServer struct {
 	t     *testing.T
 	h     http.Handler
 	queue *recordingQueue
+	store *store.Store
 }
 
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
 	q := &recordingQueue{}
+	st := store.New(testdb.New(t))
 	s := &Server{
-		Store:         store.New(testdb.New(t)),
+		Store:         st,
 		Queue:         q,
+		Cancels:       q,
 		Tokens:        auth.NewTokens([]byte(strings.Repeat("k", 32)), time.Hour),
 		Runners:       scanner.NewRegistry("toolsentry", "injecteval"),
 		MaxInputBytes: 64 << 10,
 		Log:           discard,
 	}
-	return &testServer{t: t, h: s.Handler(), queue: q}
+	return &testServer{t: t, h: s.Handler(), queue: q, store: st}
 }
 
 // do sends a request and decodes a JSON response into out when given.
