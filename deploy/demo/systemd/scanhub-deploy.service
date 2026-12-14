@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy the scanhub demo from GitHub main
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/scanhub-src/deploy/demo/pull-deploy.sh
+# A first build of both images can take a few minutes.
+TimeoutStartSec=20min

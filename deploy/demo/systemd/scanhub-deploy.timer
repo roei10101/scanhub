@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for a new scanhub demo version every two minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+
+[Install]
+WantedBy=timers.target
