@@ -76,3 +76,24 @@ func TestParseRateRejectsMalformedBudgets(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRetention(t *testing.T) {
+	base := map[string]string{
+		"SCANHUB_DATABASE_URL": "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":   strings.Repeat("x", 32),
+	}
+	for v, want := range map[string]time.Duration{"": 0, "0": 0, "168h": 7 * 24 * time.Hour} {
+		base["SCANHUB_RETENTION"] = v
+		cfg, err := load(env(base))
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		if cfg.Retention != want {
+			t.Errorf("SCANHUB_RETENTION=%q gave %s, want %s", v, cfg.Retention, want)
+		}
+	}
+	base["SCANHUB_RETENTION"] = "a week"
+	if _, err := load(env(base)); err == nil {
+		t.Error("a malformed retention was accepted")
+	}
+}
