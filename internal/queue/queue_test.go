@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,5 +122,72 @@ func TestRecoverStaleKeepsJobWhenPrepareFails(t *testing.T) {
 	}
 	if n := rdb.LLen(ctx, q.processingKey("dead")).Val(); n != 1 {
 		t.Errorf("job left the processing list although prepare failed")
+	}
+}
+
+func TestDelayedJobWaitsUntilDue(t *testing.T) {
+	q, _ := newQueue(t)
+	ctx := context.Background()
+	due := time.Now().Add(time.Minute)
+	if err := q.EnqueueAt(ctx, "later", due); err != nil {
+		t.Fatal(err)
+	}
+
+	if moved, err := q.PromoteDue(ctx, due.Add(-time.Second)); err != nil || moved != 0 {
+		t.Fatalf("promoted %d jobs before they were due (err %v)", moved, err)
+	}
+	if _, err := q.Consumer("w1").Dequeue(ctx, 100*time.Millisecond); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("dequeued a delayed job early: err %v", err)
+	}
+
+	if moved, err := q.PromoteDue(ctx, due); err != nil || moved != 1 {
+		t.Fatalf("promoted %d jobs at the due time, want 1 (err %v)", moved, err)
+	}
+	if n, _ := q.Delayed(ctx); n != 0 {
+		t.Errorf("delayed set still has %d jobs", n)
+	}
+	got, err := q.Consumer("w1").Dequeue(ctx, time.Second)
+	if err != nil || got != "later" {
+		t.Errorf("got %q, %v; want the promoted job", got, err)
+	}
+}
+
+func TestEnqueueAtPastTimeIsImmediate(t *testing.T) {
+	q, _ := newQueue(t)
+	ctx := context.Background()
+	if err := q.EnqueueAt(ctx, "now", time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := q.Len(ctx); n != 1 {
+		t.Errorf("pending has %d jobs, want 1", n)
+	}
+	if n, _ := q.Delayed(ctx); n != 0 {
+		t.Errorf("delayed set has %d jobs, want 0", n)
+	}
+}
+
+func TestPromoteDueMovesEachJobOnce(t *testing.T) {
+	q, _ := newQueue(t)
+	ctx := context.Background()
+	due := time.Now().Add(time.Hour)
+	for _, id := range []string{"a", "b", "c"} {
+		if err := q.EnqueueAt(ctx, id, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Several workers promote at the same time; each job must land on
+	// the pending list exactly once.
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = q.PromoteDue(ctx, due)
+		}()
+	}
+	wg.Wait()
+	if n, _ := q.Len(ctx); n != 3 {
+		t.Errorf("pending has %d jobs, want 3", n)
 	}
 }

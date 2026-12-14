@@ -10,6 +10,10 @@
 // TTL. A processing list whose owner's heartbeat has expired belongs to
 // a dead consumer and its jobs are handed back.
 //
+// Jobs that should not run yet wait in a sorted set scored by their due
+// time. PromoteDue moves them onto the pending list once that time has
+// passed, so a delayed job takes the same path as any other.
+//
 // Delivery is at least once. The queue carries only IDs; the database
 // row is the source of truth and claiming it is idempotent.
 package queue
@@ -44,10 +48,51 @@ func New(rdb *redis.Client, prefix string) *Queue {
 func (q *Queue) pendingKey() string                   { return q.prefix + ":pending" }
 func (q *Queue) processingKey(consumer string) string { return q.prefix + ":processing:" + consumer }
 func (q *Queue) heartbeatKey(consumer string) string  { return q.prefix + ":consumer:" + consumer }
+func (q *Queue) delayedKey() string                   { return q.prefix + ":delayed" }
 
 // Enqueue adds a job to the pending list.
 func (q *Queue) Enqueue(ctx context.Context, id string) error {
 	return q.rdb.LPush(ctx, q.pendingKey(), id).Err()
+}
+
+// EnqueueAt adds a job that becomes available at the given time. A time
+// that is not in the future enqueues the job right away.
+func (q *Queue) EnqueueAt(ctx context.Context, id string, at time.Time) error {
+	if !at.After(time.Now()) {
+		return q.Enqueue(ctx, id)
+	}
+	return q.rdb.ZAdd(ctx, q.delayedKey(), redis.Z{Score: float64(at.UnixMilli()), Member: id}).Err()
+}
+
+// promoteBatch caps how many jobs one PromoteDue call moves, so a large
+// backlog cannot block Redis inside a single script run.
+const promoteBatch = 100
+
+// promoteScript moves due jobs from the delayed set to the pending list
+// in one atomic step. Several workers may run it at once; a job is only
+// pushed by the call whose ZREM removed it.
+var promoteScript = redis.NewScript(`
+local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])
+local moved = 0
+for _, id in ipairs(ids) do
+	if redis.call('ZREM', KEYS[1], id) == 1 then
+		redis.call('LPUSH', KEYS[2], id)
+		moved = moved + 1
+	end
+end
+return moved
+`)
+
+// PromoteDue moves delayed jobs whose time has come onto the pending
+// list and returns how many it moved. It handles up to promoteBatch jobs
+// per call; callers run it on a short interval.
+func (q *Queue) PromoteDue(ctx context.Context, now time.Time) (int, error) {
+	return promoteScript.Run(ctx, q.rdb, []string{q.delayedKey(), q.pendingKey()}, now.UnixMilli(), promoteBatch).Int()
+}
+
+// Delayed returns the number of jobs waiting for their due time.
+func (q *Queue) Delayed(ctx context.Context) (int64, error) {
+	return q.rdb.ZCard(ctx, q.delayedKey()).Result()
 }
 
 // Len returns the number of pending jobs.
