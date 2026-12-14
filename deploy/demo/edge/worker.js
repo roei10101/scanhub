@@ -1,7 +1,7 @@
 // Public entry point of the scanhub demo.
 //
 // The API runs on a host with no open ports. This Worker receives the
-// request on workers.dev and forwards it through a Workers VPC service,
+// request on scanhub.roeiduenyas.dev and forwards it through a Workers VPC service,
 // which reaches the API over the host's Cloudflare Tunnel.
 //
 // It also tells the API who the caller is: the X-Real-IP it sets is the

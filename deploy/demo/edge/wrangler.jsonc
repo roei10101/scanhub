@@ -3,6 +3,9 @@
   "name": "scanhub",
   "main": "worker.js",
   "compatibility_date": "2026-12-14",
+  // The custom domain is the public address; workers.dev stays on so
+  // links shared before the move keep working.
+  "routes": [{ "pattern": "scanhub.roeiduenyas.dev", "custom_domain": true }],
   "workers_dev": true,
   "observability": { "enabled": true },
   "vpc_services": [
