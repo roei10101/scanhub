@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/roei10101/scanhub/internal/metrics"
 	"github.com/roei10101/scanhub/internal/queue"
 	"github.com/roei10101/scanhub/internal/store"
 )
@@ -27,8 +28,9 @@ type Requeuer interface {
 
 // Maintain keeps this consumer's heartbeat fresh, releases delayed
 // retries when they are due and periodically returns orphaned jobs to
-// the queue. It blocks until ctx is canceled.
-func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeuer, log *slog.Logger) {
+// the queue. Recovered jobs are counted in m, which may be nil. It blocks
+// until ctx is canceled.
+func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeuer, m *metrics.Metrics, log *slog.Logger) {
 	beat := time.NewTicker(queue.HeartbeatTTL / 3)
 	defer beat.Stop()
 	sweep := time.NewTicker(RecoverInterval)
@@ -60,6 +62,7 @@ func Maintain(ctx context.Context, q *queue.Queue, c *queue.Consumer, st Requeue
 			if err != nil && ctx.Err() == nil {
 				log.Error("recovering orphaned jobs failed", "err", err)
 			}
+			m.JobsRecovered(n)
 			if n > 0 {
 				log.Warn("recovered jobs from a dead worker", "count", n)
 			}

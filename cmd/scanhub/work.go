@@ -54,7 +54,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		worker.Maintain(maintainCtx, q, consumer, st, log)
+		worker.Maintain(maintainCtx, q, consumer, st, nil, log)
 	}()
 	if cfg.Retention > 0 {
 		wg.Add(1)
