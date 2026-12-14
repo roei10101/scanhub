@@ -26,8 +26,6 @@ main() {
 		echo "$target" >"$state_dir/deployed"
 		docker image prune -f --filter "until=72h" >/dev/null
 	fi
-
-	"$src/deploy/demo/connect-edge.sh"
 }
 
 main "$@"

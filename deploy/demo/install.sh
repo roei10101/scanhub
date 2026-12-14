@@ -4,8 +4,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/roei10101/scanhub/main/deploy/demo/install.sh -o install.sh
 #   bash install.sh
 #
-# It clones the repository, writes random secrets, installs the deploy
-# timer and runs the first deploy. Running it again is safe: existing
+# It clones the repository, writes random secrets, creates the Cloudflare
+# Tunnel (this step prints a sign-in link to open in a browser), installs
+# the deploy timer and runs the first deploy. Running it again is safe: existing
 # secrets and the checkout are kept.
 set -euo pipefail
 
@@ -31,6 +32,8 @@ main() {
 		echo "wrote secrets to $env_file"
 	fi
 
+	"$src/deploy/demo/tunnel-setup.sh"
+
 	install -m 0644 "$src"/deploy/demo/systemd/scanhub-deploy.{service,timer} /etc/systemd/system/
 	systemctl daemon-reload
 	systemctl enable --quiet --now scanhub-deploy.timer
@@ -39,7 +42,7 @@ main() {
 	systemctl start scanhub-deploy.service
 	docker compose -f "$src/deploy/demo/compose.yml" ps --format '{{.Service}}: {{.Status}}'
 	echo
-	echo "done. In Cloudflare, point the VPC service at host scanhub-api, port 8080."
+	echo "done. In Cloudflare, point the VPC service at 127.0.0.1, HTTP port 18080, on the tunnel above."
 }
 
 main "$@"
