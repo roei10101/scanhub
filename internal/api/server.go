@@ -43,6 +43,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /openapi.yaml", openAPISpec)
+	mux.HandleFunc("GET /docs", docs)
+	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /v1/auth/register", s.limit("register", s.AuthRate, s.clientIP, s.register))
 	mux.HandleFunc("POST /v1/auth/login", s.limit("login", s.AuthRate, s.clientIP, s.login))
 	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.limit("scans", s.ScanRate, s.byUser, s.createScan)))
