@@ -16,6 +16,9 @@ import (
 type Config struct {
 	// HTTPAddr is the address the API server listens on.
 	HTTPAddr string
+	// MetricsAddr is where Prometheus metrics are served. Keep it off the
+	// public network; empty turns the listener off.
+	MetricsAddr string
 	// DatabaseURL is a PostgreSQL connection string.
 	DatabaseURL string
 	// RedisURL is a Redis connection URL (redis://host:port/db).
@@ -104,6 +107,7 @@ func load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		HTTPAddr:          str("SCANHUB_HTTP_ADDR", ":8080"),
+		MetricsAddr:       getenv("SCANHUB_METRICS_ADDR"),
 		DatabaseURL:       getenv("SCANHUB_DATABASE_URL"),
 		RedisURL:          str("SCANHUB_REDIS_URL", "redis://localhost:6379/0"),
 		JWTSecret:         []byte(getenv("SCANHUB_JWT_SECRET")),
@@ -127,6 +131,10 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	if len(cfg.JWTSecret) < minSecretLen {
 		errs = append(errs, fmt.Errorf("SCANHUB_JWT_SECRET must be at least %d bytes", minSecretLen))
+	}
+	if cfg.MetricsAddr != "" && cfg.MetricsAddr == cfg.HTTPAddr {
+		// Sharing the port would publish the metrics on the API.
+		errs = append(errs, fmt.Errorf("SCANHUB_METRICS_ADDR must differ from SCANHUB_HTTP_ADDR (%s)", cfg.HTTPAddr))
 	}
 	if cfg.RetryMaxDelay < cfg.RetryBaseDelay {
 		errs = append(errs, fmt.Errorf("SCANHUB_RETRY_MAX_DELAY (%s) must not be below SCANHUB_RETRY_BASE_DELAY (%s)", cfg.RetryMaxDelay, cfg.RetryBaseDelay))

@@ -97,3 +97,24 @@ func TestLoadRetention(t *testing.T) {
 		t.Error("a malformed retention was accepted")
 	}
 }
+
+func TestLoadMetricsAddr(t *testing.T) {
+	base := map[string]string{
+		"SCANHUB_DATABASE_URL": "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":   strings.Repeat("x", 32),
+	}
+	cfg, err := load(env(base))
+	if err != nil || cfg.MetricsAddr != "" {
+		t.Fatalf("metrics should be off by default: addr=%q err=%v", cfg.MetricsAddr, err)
+	}
+
+	base["SCANHUB_METRICS_ADDR"] = "127.0.0.1:9090"
+	if cfg, err = load(env(base)); err != nil || cfg.MetricsAddr != "127.0.0.1:9090" {
+		t.Errorf("addr=%q err=%v", cfg.MetricsAddr, err)
+	}
+
+	base["SCANHUB_METRICS_ADDR"] = ":8080"
+	if _, err := load(env(base)); err == nil || !strings.Contains(err.Error(), "SCANHUB_METRICS_ADDR") {
+		t.Errorf("metrics on the API port was accepted: %v", err)
+	}
+}
