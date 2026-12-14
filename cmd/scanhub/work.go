@@ -56,6 +56,13 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		defer wg.Done()
 		worker.Maintain(maintainCtx, q, consumer, st, log)
 	}()
+	if cfg.Retention > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			worker.Purge(maintainCtx, st, cfg.Retention, worker.PurgeInterval, log)
+		}()
+	}
 
 	log.Info("worker started", "concurrency", cfg.WorkerConcurrency)
 	w.Run(ctx) // returns after in-flight scans finish
