@@ -8,6 +8,12 @@
 jobs.** Submit an MCP tool list or a model to evaluate, get a job ID back
 immediately, and fetch the report when a worker has finished it.
 
+**Live demo:** [scanhub.roei10101.workers.dev](https://scanhub.roei10101.workers.dev/docs)
+(interactive API reference; register, log in and submit scans from the
+browser). It runs the [demo stack](deploy/demo) with rate limits on and
+keeps finished scans for 7 days. injecteval runs against the `mock:*`
+models only, since the demo holds no model API keys.
+
 Two scanners are built in:
 
 | Kind | Scanner | What it checks |
@@ -229,6 +235,33 @@ before it expires; see the roadmap.
   the limiter lets requests through rather than locking everyone out.
 - The API image is distroless and non-root; only the worker image contains
   Python and the scanners.
+
+## Public demo
+
+[`deploy/demo`](deploy/demo) is how the live demo runs, on one small VM
+with no open ports:
+
+```mermaid
+flowchart LR
+    user([Browser / curl]) -->|HTTPS| edge[Cloudflare Worker<br/>workers.dev]
+    edge -->|Workers VPC| tunnel[cloudflared]
+    subgraph host [Demo host, no inbound ports]
+        tunnel -->|127.0.0.1:18080| api[scanhub serve]
+        api --- pg[(Postgres)]
+        api --- redis[(Redis)]
+        worker[scanhub worker] --- pg
+        worker --- redis
+    end
+```
+
+- The Worker sets `X-Real-IP` from Cloudflare's view of the client, so
+  rate limits key on real callers.
+- Postgres, Redis and the worker share an internal network with no route
+  to the internet; scanners cannot call out. Containers are read-only,
+  drop all capabilities and have memory and process limits.
+- A systemd timer on the host fetches `main` every two minutes and
+  rebuilds when it moved. Deploying is a push; CI needs no credentials for
+  the host. `install.sh` sets up a fresh host.
 
 ## Development
 
