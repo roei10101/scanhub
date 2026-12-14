@@ -248,6 +248,41 @@ func TestProcessSkipsCanceledScan(t *testing.T) {
 	}
 }
 
+func TestProcessDropsScanCanceledMidAttempt(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		runErr error
+	}{
+		{"success", nil},
+		{"permanent failure", scanner.Permanent(errors.New("bad input"))},
+		{"transient failure", errors.New("connection refused")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, q := newFakeStore(), newChanQueue()
+			id := st.add(store.StatusQueued)
+			w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				// The user cancels while the scanner runs.
+				st.mu.Lock()
+				st.scans[id].Status = store.StatusCanceled
+				st.mu.Unlock()
+				return json.RawMessage(`{}`), tt.runErr
+			}))
+
+			w.Process(context.Background(), id.String())
+
+			if got := st.get(id); got.Status != store.StatusCanceled {
+				t.Errorf("scan is %s, want it to stay canceled", got.Status)
+			}
+			if len(q.acked) != 1 {
+				t.Error("job was not acked, so it would sit on the processing list")
+			}
+			if len(q.jobs) != 0 {
+				t.Error("a canceled scan was queued for a retry")
+			}
+		})
+	}
+}
+
 func TestRunStopsOnCancelAndFinishesInFlightScan(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
 	id := st.add(store.StatusQueued)

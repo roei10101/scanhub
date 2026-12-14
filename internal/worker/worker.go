@@ -152,20 +152,20 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 	case runErr == nil:
 		log.Info("scan succeeded")
 		if err := w.Store.CompleteScan(ctx, id, result); err != nil {
-			return err
+			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeSucceeded)
 	case scanner.IsPermanent(runErr) || scan.Attempts >= MaxAttempts:
 		log.Warn("scan failed", "err", runErr)
 		if err := w.Store.FailScan(ctx, id, runErr.Error()); err != nil {
-			return err
+			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeFailed)
 	default:
 		delay := w.Retry.Delay(scan.Attempts)
 		log.Warn("scan attempt failed, retrying", "err", runErr, "retry_in", delay)
 		if err := w.Store.RequeueScan(ctx, id); err != nil {
-			return fmt.Errorf("requeue: %w", err)
+			return dropIfGone(log, fmt.Errorf("requeue: %w", err))
 		}
 		if err := w.Queue.EnqueueAt(ctx, jobID, time.Now().Add(delay)); err != nil {
 			return err
@@ -173,6 +173,20 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 		w.Metrics.ScanRetried(kind)
 	}
 	return nil
+}
+
+// dropIfGone handles a store write that found the scan no longer
+// running, because it was canceled or deleted while the attempt ran.
+// The row has the final say, so the job is acked and the attempt's
+// outcome discarded. Returning the error instead would leave the job on
+// this consumer's processing list, where recovery never looks while the
+// consumer is alive.
+func dropIfGone(log *slog.Logger, err error) error {
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+		log.Info("discarding attempt for a scan that is no longer running", "reason", err)
+		return nil
+	}
+	return err
 }
 
 func sleep(ctx context.Context, d time.Duration) {
