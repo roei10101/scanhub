@@ -23,6 +23,10 @@ type Config struct {
 	TokenTTL time.Duration
 	// ScanTimeout bounds a single scan run inside the worker.
 	ScanTimeout time.Duration
+	// RetryBaseDelay and RetryMaxDelay shape the exponential backoff
+	// between attempts of a scan that failed with a transient error.
+	RetryBaseDelay time.Duration
+	RetryMaxDelay  time.Duration
 	// WorkerConcurrency is the number of scans a worker runs in parallel.
 	WorkerConcurrency int
 	// MaxInputBytes caps the size of a scan input accepted by the API.
@@ -79,6 +83,8 @@ func load(getenv func(string) string) (Config, error) {
 		JWTSecret:         []byte(getenv("SCANHUB_JWT_SECRET")),
 		TokenTTL:          dur("SCANHUB_TOKEN_TTL", time.Hour),
 		ScanTimeout:       dur("SCANHUB_SCAN_TIMEOUT", 2*time.Minute),
+		RetryBaseDelay:    dur("SCANHUB_RETRY_BASE_DELAY", 5*time.Second),
+		RetryMaxDelay:     dur("SCANHUB_RETRY_MAX_DELAY", 2*time.Minute),
 		WorkerConcurrency: int(num("SCANHUB_WORKER_CONCURRENCY", 4)),
 		MaxInputBytes:     num("SCANHUB_MAX_INPUT_BYTES", 1<<20),
 		ToolsentryBin:     str("SCANHUB_TOOLSENTRY_BIN", "toolsentry"),
@@ -89,6 +95,9 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	if len(cfg.JWTSecret) < minSecretLen {
 		errs = append(errs, fmt.Errorf("SCANHUB_JWT_SECRET must be at least %d bytes", minSecretLen))
+	}
+	if cfg.RetryMaxDelay < cfg.RetryBaseDelay {
+		errs = append(errs, fmt.Errorf("SCANHUB_RETRY_MAX_DELAY (%s) must not be below SCANHUB_RETRY_BASE_DELAY (%s)", cfg.RetryMaxDelay, cfg.RetryBaseDelay))
 	}
 	return cfg, errors.Join(errs...)
 }

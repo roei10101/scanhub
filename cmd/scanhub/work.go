@@ -45,6 +45,7 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Runners:     scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
 		Concurrency: cfg.WorkerConcurrency,
 		ScanTimeout: cfg.ScanTimeout,
+		Retry:       worker.Backoff{Base: cfg.RetryBaseDelay, Max: cfg.RetryMaxDelay},
 		Log:         log,
 	}
 

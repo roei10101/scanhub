@@ -18,7 +18,8 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if cfg.HTTPAddr != ":8080" || cfg.TokenTTL != time.Hour || cfg.WorkerConcurrency != 4 {
+	if cfg.HTTPAddr != ":8080" || cfg.TokenTTL != time.Hour || cfg.WorkerConcurrency != 4 ||
+		cfg.RetryBaseDelay != 5*time.Second || cfg.RetryMaxDelay != 2*time.Minute {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -36,5 +37,17 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s: %v", want, err)
 		}
+	}
+}
+
+func TestLoadRejectsRetryMaxBelowBase(t *testing.T) {
+	_, err := load(env(map[string]string{
+		"SCANHUB_DATABASE_URL":     "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":       strings.Repeat("x", 32),
+		"SCANHUB_RETRY_BASE_DELAY": "1m",
+		"SCANHUB_RETRY_MAX_DELAY":  "10s",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "SCANHUB_RETRY_MAX_DELAY") {
+		t.Errorf("got %v, want an error about the retry delays", err)
 	}
 }
