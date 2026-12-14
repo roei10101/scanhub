@@ -1,14 +1,15 @@
 # Public demo stack. Same images as the local stack, locked down for a
 # service that strangers can reach:
 #
-#   - nothing is published on the host; the API is reachable only
-#     through Cloudflare (see README.md in this directory)
+#   - the API listens on host loopback only; the public reaches it
+#     through a Cloudflare Tunnel run by the cloudflared service
 #   - Postgres, Redis and the worker sit on an internal network with no
 #     route to the internet, so a scanner cannot call out
 #   - every container is read-only, drops all capabilities and has
 #     memory and process limits
 #
-# Secrets come from .env next to this file, written by install.sh.
+# Secrets come from .env next to this file and the tunnel credentials
+# from the scanhub-cloudflared volume, both written by install.sh.
 
 name: scanhub
 
@@ -85,6 +86,9 @@ services:
       context: ../..
       target: api
       args: { VERSION: "${SCANHUB_VERSION:-dev}" }
+      # The host may be IPv6-only; the build reaches the module and
+      # package proxies through the host's own network stack.
+      network: host
     image: scanhub-api:demo
     command: ["migrate"]
     restart: "no"
@@ -97,10 +101,9 @@ services:
     <<: *hardening
     image: scanhub-api:demo
     environment: *scanhub-env
-    networks:
-      backend: {}
-      edge:
-        aliases: [scanhub-api]
+    # Loopback only: cloudflared on the host network is the one client.
+    ports: ["127.0.0.1:18080:8080"]
+    networks: [backend, edge]
     mem_limit: 128m
     pids_limit: 100
     depends_on:
@@ -113,6 +116,9 @@ services:
       context: ../..
       target: worker
       args: { VERSION: "${SCANHUB_VERSION:-dev}" }
+      # The host may be IPv6-only; the build reaches the module and
+      # package proxies through the host's own network stack.
+      network: host
     image: scanhub-worker:demo
     environment: *scanhub-env
     # Scanners write reports to a per-run temp directory.
@@ -126,17 +132,30 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
+  cloudflared:
+    <<: *hardening
+    image: cloudflare/cloudflared:2026.12.0
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    # Host networking: the tunnel needs the host's IPv6 route out, and
+    # reaches the API on the loopback port above.
+    network_mode: host
+    volumes:
+      - cloudflared:/etc/cloudflared:ro
+    mem_limit: 128m
+    pids_limit: 64
+    depends_on: [api]
+
 networks:
   # No internet access: the data stores and the scanners only talk to
   # each other.
   backend:
     internal: true
-  # Shared with the cloudflared connector so it can reach the API by the
-  # alias scanhub-api. Also internal; cloudflared has its own way out.
-  edge:
-    name: scanhub-edge
-    internal: true
+  # Lets the API publish its loopback port; an internal network cannot.
+  edge: {}
 
 volumes:
   pgdata:
   redisdata:
+  cloudflared:
+    external: true
+    name: scanhub-cloudflared
