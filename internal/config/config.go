@@ -41,6 +41,9 @@ type Config struct {
 	AuthRate ratelimit.Rule
 	// ScanRate limits scan submissions per user.
 	ScanRate ratelimit.Rule
+	// Retention is how long finished scans are kept. Zero keeps them
+	// forever.
+	Retention time.Duration
 	// ClientIPHeader names a header set by a trusted reverse proxy that
 	// carries the caller's address. Empty means use the TCP peer address.
 	ClientIPHeader string
@@ -115,6 +118,9 @@ func load(getenv func(string) string) (Config, error) {
 		AuthRate:          rate("SCANHUB_RATE_AUTH", ratelimit.Rule{Limit: 10, Window: time.Minute}),
 		ScanRate:          rate("SCANHUB_RATE_SCANS", ratelimit.Rule{Limit: 60, Window: time.Hour}),
 		ClientIPHeader:    getenv("SCANHUB_CLIENT_IP_HEADER"),
+	}
+	if v := getenv("SCANHUB_RETENTION"); v != "" && v != "0" {
+		cfg.Retention = dur("SCANHUB_RETENTION", 0)
 	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("SCANHUB_DATABASE_URL is required"))
