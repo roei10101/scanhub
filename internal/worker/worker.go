@@ -63,6 +63,42 @@ type Worker struct {
 	// PollTimeout is how long one Dequeue call blocks. Shorter values
 	// make shutdown faster at the cost of more Redis round trips.
 	PollTimeout time.Duration
+
+	mu      sync.Mutex
+	running map[string]context.CancelCauseFunc
+}
+
+// errCanceledByUser is the cause attached to an attempt stopped by Cancel.
+var errCanceledByUser = errors.New("scan canceled by user")
+
+// Cancel stops the attempt of jobID if this worker is running it and
+// reports whether it was. Canceling the attempt's context makes the
+// scanner kill its process group. Call it for every cancel request; a
+// worker that does not hold the job ignores it.
+func (w *Worker) Cancel(jobID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	stop, ok := w.running[jobID]
+	if ok {
+		stop(errCanceledByUser)
+	}
+	return ok
+}
+
+// track makes jobID cancelable through Cancel until the returned
+// function is called.
+func (w *Worker) track(jobID string, stop context.CancelCauseFunc) (untrack func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.running == nil {
+		w.running = map[string]context.CancelCauseFunc{}
+	}
+	w.running[jobID] = stop
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		delete(w.running, jobID)
+	}
 }
 
 // Run processes jobs until ctx is canceled, then waits for scans that
@@ -138,13 +174,27 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 	}
 
 	start := time.Now()
-	runCtx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
+	attemptCtx, stop := context.WithCancelCause(ctx)
+	untrack := w.track(jobID, stop)
+	runCtx, cancel := context.WithTimeout(attemptCtx, w.ScanTimeout)
 	result, runErr := runner.Run(runCtx, scan.Input)
 	cancel()
+	untrack()
+	canceled := errors.Is(context.Cause(attemptCtx), errCanceledByUser)
+	stop(nil)
 	elapsed := time.Since(start)
 	log = log.With("duration_ms", elapsed.Milliseconds())
 	kind := string(scan.Kind)
 	w.Metrics.ObserveAttempt(kind, elapsed)
+
+	if canceled {
+		// The API marked the row canceled before asking us to stop, so
+		// this write is expected to conflict and the job is dropped. It
+		// still goes through the store so a stray cancel message cannot
+		// leave a scan stuck as running.
+		log.Info("scan stopped after a cancel request")
+		return dropIfGone(log, w.Store.FailScan(ctx, id, errCanceledByUser.Error()))
+	}
 
 	// Outcomes are counted only once they are stored. A failed write
 	// leaves the job for recovery, and the scan would be counted twice.

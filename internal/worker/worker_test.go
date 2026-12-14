@@ -283,6 +283,67 @@ func TestProcessDropsScanCanceledMidAttempt(t *testing.T) {
 	}
 }
 
+func TestCancelStopsRunningAttempt(t *testing.T) {
+	st, q := newFakeStore(), newChanQueue()
+	id := st.add(store.StatusQueued)
+	started := make(chan struct{})
+	w := newWorker(st, q, runnerFunc(func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, scanner.Permanent(ctx.Err())
+	}))
+	w.ScanTimeout = time.Minute
+
+	if w.Cancel(id.String()) {
+		t.Error("Cancel reported a job that is not running")
+	}
+
+	done := make(chan struct{})
+	go func() { w.Process(context.Background(), id.String()); close(done) }()
+	<-started
+	// What the API does: cancel the row, then tell the workers.
+	st.mu.Lock()
+	st.scans[id].Status = store.StatusCanceled
+	st.mu.Unlock()
+	if !w.Cancel(id.String()) {
+		t.Fatal("Cancel did not find the running job")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("attempt kept running after Cancel")
+	}
+	if got := st.get(id); got.Status != store.StatusCanceled {
+		t.Errorf("scan is %s, want canceled", got.Status)
+	}
+	if len(q.acked) != 1 {
+		t.Error("canceled job was not acked")
+	}
+	if w.Cancel(id.String()) {
+		t.Error("finished job is still registered as running")
+	}
+}
+
+func TestStrayCancelDoesNotLeaveScanRunning(t *testing.T) {
+	st, q := newFakeStore(), newChanQueue()
+	id := st.add(store.StatusQueued)
+	var w *Worker
+	w = newWorker(st, q, runnerFunc(func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		// A cancel message arrives but the row was never canceled.
+		go w.Cancel(id.String())
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+
+	w.Process(context.Background(), id.String())
+
+	got := st.get(id)
+	if got.Status != store.StatusFailed {
+		t.Errorf("scan is %s after a cancel the store never saw, want failed", got.Status)
+	}
+}
+
 func TestRunStopsOnCancelAndFinishesInFlightScan(t *testing.T) {
 	st, q := newFakeStore(), newChanQueue()
 	id := st.add(store.StatusQueued)
