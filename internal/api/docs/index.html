@@ -20,6 +20,9 @@
       showDeveloperTools: 'never',
       agent: { disabled: true },
       metaData: { title: 'scanhub API reference' },
+      // Scalar has no option to drop the sidebar credit; the theme toggle
+      // lives in a separate slot, so hiding the link leaves it in place.
+      customCss: '.darklight-reference a[href^="https://scalar.com"] { display: none; }',
     })
   </script>
 </body>
