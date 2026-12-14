@@ -8,6 +8,7 @@ import (
 
 	apispec "github.com/roei10101/scanhub/api"
 	"github.com/roei10101/scanhub/internal/auth"
+	"github.com/roei10101/scanhub/internal/ratelimit"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
 )
@@ -25,6 +26,13 @@ type Server struct {
 	Runners       scanner.Registry
 	MaxInputBytes int64
 	Log           *slog.Logger
+	// Limiter enforces AuthRate and ScanRate. Nil disables rate limits.
+	Limiter  Limiter
+	AuthRate ratelimit.Rule
+	ScanRate ratelimit.Rule
+	// ClientIPHeader is a header from a trusted proxy that holds the
+	// caller's address. Empty means use the TCP peer address.
+	ClientIPHeader string
 	// Ready reports whether downstream dependencies are reachable.
 	Ready func(ctx context.Context) error
 }
@@ -35,9 +43,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /openapi.yaml", openAPISpec)
-	mux.HandleFunc("POST /v1/auth/register", s.register)
-	mux.HandleFunc("POST /v1/auth/login", s.login)
-	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.createScan))
+	mux.HandleFunc("POST /v1/auth/register", s.limit("register", s.AuthRate, s.clientIP, s.register))
+	mux.HandleFunc("POST /v1/auth/login", s.limit("login", s.AuthRate, s.clientIP, s.login))
+	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.limit("scans", s.ScanRate, s.byUser, s.createScan)))
 	mux.HandleFunc("GET /v1/scans", s.requireAuth(s.listScans))
 	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))
 	mux.HandleFunc("POST /v1/scans/{id}/cancel", s.requireAuth(s.cancelScan))
