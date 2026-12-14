@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/roei10101/scanhub/internal/ratelimit"
 )
 
 // Config holds every setting the API server and the worker need.
@@ -34,6 +37,13 @@ type Config struct {
 	// ToolsentryBin and InjectevalBin are the scanner executables.
 	ToolsentryBin string
 	InjectevalBin string
+	// AuthRate limits register and login calls per client IP.
+	AuthRate ratelimit.Rule
+	// ScanRate limits scan submissions per user.
+	ScanRate ratelimit.Rule
+	// ClientIPHeader names a header set by a trusted reverse proxy that
+	// carries the caller's address. Empty means use the TCP peer address.
+	ClientIPHeader string
 }
 
 const minSecretLen = 32
@@ -76,6 +86,19 @@ func load(getenv func(string) string) (Config, error) {
 		return n
 	}
 
+	rate := func(key string, def ratelimit.Rule) ratelimit.Rule {
+		v := getenv(key)
+		if v == "" {
+			return def
+		}
+		r, err := parseRate(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			return def
+		}
+		return r
+	}
+
 	cfg := Config{
 		HTTPAddr:          str("SCANHUB_HTTP_ADDR", ":8080"),
 		DatabaseURL:       getenv("SCANHUB_DATABASE_URL"),
@@ -89,6 +112,9 @@ func load(getenv func(string) string) (Config, error) {
 		MaxInputBytes:     num("SCANHUB_MAX_INPUT_BYTES", 1<<20),
 		ToolsentryBin:     str("SCANHUB_TOOLSENTRY_BIN", "toolsentry"),
 		InjectevalBin:     str("SCANHUB_INJECTEVAL_BIN", "injecteval"),
+		AuthRate:          rate("SCANHUB_RATE_AUTH", ratelimit.Rule{Limit: 10, Window: time.Minute}),
+		ScanRate:          rate("SCANHUB_RATE_SCANS", ratelimit.Rule{Limit: 60, Window: time.Hour}),
+		ClientIPHeader:    getenv("SCANHUB_CLIENT_IP_HEADER"),
 	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("SCANHUB_DATABASE_URL is required"))
@@ -100,4 +126,22 @@ func load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("SCANHUB_RETRY_MAX_DELAY (%s) must not be below SCANHUB_RETRY_BASE_DELAY (%s)", cfg.RetryMaxDelay, cfg.RetryBaseDelay))
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// parseRate reads a budget written as "10/1m": ten requests per minute.
+func parseRate(v string) (ratelimit.Rule, error) {
+	bad := fmt.Errorf("want a budget like 10/1m, got %q", v)
+	n, w, ok := strings.Cut(v, "/")
+	if !ok {
+		return ratelimit.Rule{}, bad
+	}
+	limit, err := strconv.ParseInt(n, 10, 64)
+	if err != nil || limit <= 0 {
+		return ratelimit.Rule{}, bad
+	}
+	window, err := time.ParseDuration(w)
+	if err != nil || window < time.Second {
+		return ratelimit.Rule{}, bad
+	}
+	return ratelimit.Rule{Limit: limit, Window: window}, nil
 }

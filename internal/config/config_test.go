@@ -51,3 +51,28 @@ func TestLoadRejectsRetryMaxBelowBase(t *testing.T) {
 		t.Errorf("got %v, want an error about the retry delays", err)
 	}
 }
+
+func TestLoadRateBudgets(t *testing.T) {
+	cfg, err := load(env(map[string]string{
+		"SCANHUB_DATABASE_URL": "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":   strings.Repeat("x", 32),
+		"SCANHUB_RATE_AUTH":    "5/30s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthRate.Limit != 5 || cfg.AuthRate.Window != 30*time.Second {
+		t.Errorf("AuthRate = %+v, want 5 per 30s", cfg.AuthRate)
+	}
+	if cfg.ScanRate.Limit != 60 || cfg.ScanRate.Window != time.Hour {
+		t.Errorf("ScanRate = %+v, want the default of 60 per hour", cfg.ScanRate)
+	}
+}
+
+func TestParseRateRejectsMalformedBudgets(t *testing.T) {
+	for _, v := range []string{"10", "0/1m", "-3/1m", "ten/1m", "10/soon", "10/10ms"} {
+		if _, err := parseRate(v); err == nil {
+			t.Errorf("parseRate(%q) succeeded", v)
+		}
+	}
+}
