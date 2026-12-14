@@ -76,6 +76,7 @@ func newStack(t *testing.T) *stack {
 	srv := &api.Server{
 		Store:         store.New(pool),
 		Queue:         q,
+		Cancels:       q,
 		Tokens:        auth.NewTokens([]byte(strings.Repeat("e", 32)), time.Hour),
 		Runners:       scanner.Registry{"toolsentry": echoRunner{}},
 		MaxInputBytes: 1 << 16,
@@ -203,5 +204,75 @@ func TestRecoversJobFromCrashedWorker(t *testing.T) {
 	s.startWorker(wctx, "survivor")
 	if done := s.waitFor(created.ID); done.Status != "succeeded" {
 		t.Errorf("recovered scan ended as %s", done.Status)
+	}
+}
+
+// blockingRunner stands in for a scanner that hangs until its context
+// is canceled, the way the real runners kill a scanner process.
+type blockingRunner struct{ started, stopped chan struct{} }
+
+func (blockingRunner) Validate(json.RawMessage) error { return nil }
+func (r blockingRunner) Run(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	close(r.started)
+	<-ctx.Done()
+	close(r.stopped)
+	return nil, scanner.Permanent(ctx.Err())
+}
+
+func TestCancelStopsRunningScan(t *testing.T) {
+	s := newStack(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	runner := blockingRunner{started: make(chan struct{}), stopped: make(chan struct{})}
+	w := &worker.Worker{
+		Store:       store.New(s.pool),
+		Consumer:    s.queue.Consumer("w-cancel"),
+		Queue:       s.queue,
+		Runners:     scanner.Registry{"toolsentry": runner},
+		Concurrency: 1,
+		ScanTimeout: time.Minute,
+		PollTimeout: 100 * time.Millisecond,
+		Log:         quiet,
+	}
+	cancels, err := s.queue.ListenCancels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancels.Close()
+	go cancels.Run(ctx, func(id string) { w.Cancel(id) })
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+
+	var sc scan
+	s.post("/v1/scans", `{"kind": "toolsentry", "input": {}}`, http.StatusAccepted, &sc)
+	select {
+	case <-runner.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("scan never started")
+	}
+
+	var got scan
+	s.post("/v1/scans/"+sc.ID+"/cancel", "", http.StatusOK, &got)
+	if got.Status != "canceled" {
+		t.Fatalf("cancel returned status %s", got.Status)
+	}
+
+	// The worker stops the attempt long before the one-minute timeout.
+	select {
+	case <-runner.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scanner kept running after the cancel")
+	}
+	// Run returns only once the attempt is fully handled.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not finish handling the canceled attempt")
+	}
+	s.request("GET", "/v1/scans/"+sc.ID, "", http.StatusOK, &got)
+	if got.Status != "canceled" {
+		t.Errorf("scan is %s after the worker stopped, want canceled", got.Status)
 	}
 }
