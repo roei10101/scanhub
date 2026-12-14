@@ -16,7 +16,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   recovery of jobs from crashed workers.
 - Worker with bounded retries for transient failures and graceful shutdown.
 - Exponential backoff with jitter between retry attempts, configured with
-  `SCANHUB_RETRY_BASE_DELAY` and `SCANHUB_RETRY_MAX_DELAY` (#1).
+  `SCANHUB_RETRY_BASE_DELAY` and `SCANHUB_RETRY_MAX_DELAY` (#6).
+- Rate limits shared through Redis: registration and login per client IP,
+  scan submission per user, answered with `429` and `Retry-After`
+  (`SCANHUB_RATE_AUTH`, `SCANHUB_RATE_SCANS`, `SCANHUB_CLIENT_IP_HEADER`) (#7).
+- `SCANHUB_RETENTION` to delete finished scans after a set time.
+- Interactive API reference at `/docs`.
+- `deploy/demo`: a hardened Compose stack, pull-based deploys with a
+  systemd timer and a Cloudflare Worker in front of the public demo.
 - Embedded SQL migrations behind a Postgres advisory lock (`scanhub migrate`).
 - OpenAPI 3.1 document served at `/openapi.yaml`, tested against the router.
 - Liveness and readiness probes, request IDs and structured JSON logs.
