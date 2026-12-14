@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime/debug"
 	"time"
+
+	"github.com/roei10101/scanhub/internal/metrics"
 )
 
 type ctxKey int
@@ -65,6 +67,30 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 			slog.Int("status", rec.status),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		)
+	})
+}
+
+// unmatchedRoute labels requests no route matched (404s and probes for
+// random paths), so they cannot grow the metric's label set.
+const unmatchedRoute = "unmatched"
+
+// observeRequests records the duration of each request by the route
+// pattern that served it. It must wrap the mux directly or through
+// middleware that passes the same *http.Request on, because the mux
+// fills in r.Pattern on that value.
+func observeRequests(m *metrics.Metrics, next http.Handler) http.Handler {
+	if m == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		route := r.Pattern
+		if route == "" {
+			route = unmatchedRoute
+		}
+		m.ObserveRequest(route, rec.status, time.Since(start))
 	})
 }
 
