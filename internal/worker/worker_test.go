@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/roei10101/scanhub/internal/metrics"
 	"github.com/roei10101/scanhub/internal/queue"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
@@ -267,5 +272,39 @@ func TestRunStopsOnCancelAndFinishesInFlightScan(t *testing.T) {
 	}
 	if got := st.get(id); got.Status != store.StatusSucceeded {
 		t.Errorf("in-flight scan ended as %s, want succeeded", got.Status)
+	}
+}
+
+func scrape(t *testing.T, m *metrics.Metrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	return rec.Body.String()
+}
+
+func TestProcessRecordsMetrics(t *testing.T) {
+	st, q := newFakeStore(), newChanQueue()
+	w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		return nil, errors.New("connection refused")
+	}))
+	w.Metrics = metrics.New()
+
+	w.Process(context.Background(), st.add(store.StatusQueued).String())
+	for len(q.jobs) > 0 {
+		w.Process(context.Background(), <-q.jobs)
+	}
+
+	out := scrape(t, w.Metrics)
+	for _, want := range []string{
+		`scanhub_scan_retries_total{kind="toolsentry"} 2`,
+		`scanhub_scans_finished_total{kind="toolsentry",outcome="failed"} 1`,
+		fmt.Sprintf(`scanhub_scan_duration_seconds_count{kind="toolsentry"} %d`, MaxAttempts),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics are missing %q", want)
+		}
+	}
+	if strings.Contains(out, `outcome="succeeded"`) {
+		t.Error("a scan that never succeeded was counted as succeeded")
 	}
 }

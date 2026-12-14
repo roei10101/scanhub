@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/roei10101/scanhub/internal/metrics"
 	"github.com/roei10101/scanhub/internal/queue"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
@@ -54,6 +55,10 @@ type Worker struct {
 	// Retry spaces out attempts after a transient failure. The zero
 	// value retries immediately.
 	Retry Backoff
+
+	// Metrics counts outcomes, retries and attempt durations. Nil turns
+	// that off.
+	Metrics *metrics.Metrics
 
 	// PollTimeout is how long one Dequeue call blocks. Shorter values
 	// make shutdown faster at the cost of more Redis round trips.
@@ -136,23 +141,38 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 	runCtx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
 	result, runErr := runner.Run(runCtx, scan.Input)
 	cancel()
-	log = log.With("duration_ms", time.Since(start).Milliseconds())
+	elapsed := time.Since(start)
+	log = log.With("duration_ms", elapsed.Milliseconds())
+	kind := string(scan.Kind)
+	w.Metrics.ObserveAttempt(kind, elapsed)
 
+	// Outcomes are counted only once they are stored. A failed write
+	// leaves the job for recovery, and the scan would be counted twice.
 	switch {
 	case runErr == nil:
 		log.Info("scan succeeded")
-		return w.Store.CompleteScan(ctx, id, result)
+		if err := w.Store.CompleteScan(ctx, id, result); err != nil {
+			return err
+		}
+		w.Metrics.ScanFinished(kind, metrics.OutcomeSucceeded)
 	case scanner.IsPermanent(runErr) || scan.Attempts >= MaxAttempts:
 		log.Warn("scan failed", "err", runErr)
-		return w.Store.FailScan(ctx, id, runErr.Error())
+		if err := w.Store.FailScan(ctx, id, runErr.Error()); err != nil {
+			return err
+		}
+		w.Metrics.ScanFinished(kind, metrics.OutcomeFailed)
 	default:
 		delay := w.Retry.Delay(scan.Attempts)
 		log.Warn("scan attempt failed, retrying", "err", runErr, "retry_in", delay)
 		if err := w.Store.RequeueScan(ctx, id); err != nil {
 			return fmt.Errorf("requeue: %w", err)
 		}
-		return w.Queue.EnqueueAt(ctx, jobID, time.Now().Add(delay))
+		if err := w.Queue.EnqueueAt(ctx, jobID, time.Now().Add(delay)); err != nil {
+			return err
+		}
+		w.Metrics.ScanRetried(kind)
 	}
+	return nil
 }
 
 func sleep(ctx context.Context, d time.Duration) {
