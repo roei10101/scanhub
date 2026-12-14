@@ -40,6 +40,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	srv := &api.Server{
 		Store:          store.New(pool),
 		Queue:          q,
+		Cancels:        q,
 		Tokens:         auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
 		Runners:        scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
 		MaxInputBytes:  cfg.MaxInputBytes,

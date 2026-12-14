@@ -57,8 +57,25 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Log:         log,
 	}
 
+	// Subscribe before taking jobs so no cancel for a job this worker
+	// runs can be published while it is not yet listening.
+	cancels, err := q.ListenCancels(ctx)
+	if err != nil {
+		return fmt.Errorf("subscribe to cancel requests: %w", err)
+	}
+	defer cancels.Close()
+
 	maintainCtx, stopMaintain := context.WithCancel(context.WithoutCancel(ctx))
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		cancels.Run(maintainCtx, func(jobID string) {
+			if w.Cancel(jobID) {
+				log.Info("stopping canceled scan", "scan_id", jobID)
+			}
+		})
+	}()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
