@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Rotating refresh tokens: login also returns one, `POST /v1/auth/refresh`
+  trades it for new tokens and `POST /v1/auth/logout` revokes the login.
+  Reusing a rotated token revokes every token from that login. Lifetime
+  set with `SCANHUB_REFRESH_TTL` (default 30 days, `0` to turn off) (#9).
+
 - HTTP API: registration, login with JWT bearer tokens, submitting, listing
   (cursor pagination), fetching and canceling scans.
 - `toolsentry` and `injecteval` scan kinds, run as sandboxed subprocesses
@@ -35,5 +40,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Multi-stage Dockerfile (distroless API image, worker image with scanners)
   and a Docker Compose stack.
 - CI: golangci-lint, Redocly lint, tests against Postgres and Redis, image builds.
+
+### Changed
+
+- Access tokens now default to 15 minutes instead of an hour
+  (`SCANHUB_TOKEN_TTL`), since refresh tokens make short lifetimes cheap.
 
 [Unreleased]: https://github.com/roei10101/scanhub/commits/main

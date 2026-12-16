@@ -113,7 +113,9 @@ interactive reference at `/docs`.
 | Method | Path | |
 |---|---|---|
 | `POST` | `/v1/auth/register` | Create an account |
-| `POST` | `/v1/auth/login` | Get a bearer token |
+| `POST` | `/v1/auth/login` | Get an access token and a refresh token |
+| `POST` | `/v1/auth/refresh` | Trade a refresh token for new tokens (rotating) |
+| `POST` | `/v1/auth/logout` | Revoke a refresh token and the login it belongs to |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=` | Your scans, newest first, cursor-paginated |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
@@ -135,7 +137,8 @@ All settings are environment variables.
 | `SCANHUB_REDIS_URL` | `redis://localhost:6379/0` | |
 | `SCANHUB_HTTP_ADDR` | `:8080` | API listen address |
 | `SCANHUB_METRICS_ADDR` | off | Prometheus listener, e.g. `127.0.0.1:9090`; keep it private |
-| `SCANHUB_TOKEN_TTL` | `1h` | Access token lifetime |
+| `SCANHUB_TOKEN_TTL` | `15m` | Access token lifetime |
+| `SCANHUB_REFRESH_TTL` | `720h` | Refresh token lifetime; `0` turns refresh tokens off |
 | `SCANHUB_MAX_INPUT_BYTES` | `1048576` | Largest accepted scan input |
 | `SCANHUB_SCAN_TIMEOUT` | `2m` | Hard limit for one scan run |
 | `SCANHUB_WORKER_CONCURRENCY` | `4` | Scans one worker runs in parallel |
@@ -238,15 +241,23 @@ while new scans arrive, and page 500 costs the same as page 1.
 the binary, one transaction each, behind a Postgres advisory lock so several
 instances can start at once.
 
-**Stateless JWTs.** Short-lived HS256 tokens keep the API horizontally
-scalable without a session store. The cost is that a token cannot be revoked
-before it expires; see the roadmap.
+**Stateless access tokens, stateful refresh tokens.** Access tokens are
+HS256 JWTs checked without a database lookup, which keeps every request
+cheap. They cannot be revoked, so they live 15 minutes. Refresh tokens are
+random 256-bit strings stored as SHA-256 hashes in Postgres. Each refresh
+rotates the token; sending one that was already used revokes every token
+from that login, because either the client or a thief has a stale copy and
+the server cannot tell which ([OAuth 2.0 Security BCP, section
+4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)). Logout revokes
+the login, but an access token already handed out works until it expires.
 
 ## Security model
 
 - Passwords: bcrypt (cost 12), 10–72 bytes. Login takes the same time and
   returns the same error for an unknown email and a wrong password.
 - Tokens: the algorithm is pinned to HS256, expiry and issuer are required.
+  Refresh tokens are stored hashed, rotate on every use and revoke their
+  whole login when reused.
 - Isolation between users is enforced in SQL: every read and update is
   scoped by `user_id`. Another user's scan returns `404`, not `403`.
 - Scan input is data, never code: toolsentry documents go in on stdin;
@@ -317,7 +328,8 @@ internal/e2e        API + queue + worker + database together
 
 ## Limitations and roadmap
 
-- No token revocation or refresh tokens yet (#9).
+- Logout cannot cut off an access token that was already issued; it stays
+  valid for up to `SCANHUB_TOKEN_TTL`.
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
 
