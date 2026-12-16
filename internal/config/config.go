@@ -25,8 +25,12 @@ type Config struct {
 	RedisURL string
 	// JWTSecret signs access tokens. It must be at least 32 bytes.
 	JWTSecret []byte
-	// TokenTTL is how long an issued access token stays valid.
+	// TokenTTL is how long an issued access token stays valid. Access
+	// tokens cannot be revoked, so keep it short.
 	TokenTTL time.Duration
+	// RefreshTTL is how long a refresh token stays valid if it is not
+	// used. Every refresh issues a new one with a fresh lifetime.
+	RefreshTTL time.Duration
 	// ScanTimeout bounds a single scan run inside the worker.
 	ScanTimeout time.Duration
 	// RetryBaseDelay and RetryMaxDelay shape the exponential backoff
@@ -111,7 +115,8 @@ func load(getenv func(string) string) (Config, error) {
 		DatabaseURL:       getenv("SCANHUB_DATABASE_URL"),
 		RedisURL:          str("SCANHUB_REDIS_URL", "redis://localhost:6379/0"),
 		JWTSecret:         []byte(getenv("SCANHUB_JWT_SECRET")),
-		TokenTTL:          dur("SCANHUB_TOKEN_TTL", time.Hour),
+		TokenTTL:          dur("SCANHUB_TOKEN_TTL", 15*time.Minute),
+		RefreshTTL:        dur("SCANHUB_REFRESH_TTL", 30*24*time.Hour),
 		ScanTimeout:       dur("SCANHUB_SCAN_TIMEOUT", 2*time.Minute),
 		RetryBaseDelay:    dur("SCANHUB_RETRY_BASE_DELAY", 5*time.Second),
 		RetryMaxDelay:     dur("SCANHUB_RETRY_MAX_DELAY", 2*time.Minute),

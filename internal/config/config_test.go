@@ -18,7 +18,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if cfg.HTTPAddr != ":8080" || cfg.TokenTTL != time.Hour || cfg.WorkerConcurrency != 4 ||
+	if cfg.HTTPAddr != ":8080" || cfg.TokenTTL != 15*time.Minute || cfg.RefreshTTL != 30*24*time.Hour || cfg.WorkerConcurrency != 4 ||
 		cfg.RetryBaseDelay != 5*time.Second || cfg.RetryMaxDelay != 2*time.Minute {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
