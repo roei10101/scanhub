@@ -42,6 +42,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Queue:          q,
 		Cancels:        q,
 		Tokens:         auth.NewTokens(cfg.JWTSecret, cfg.TokenTTL),
+		RefreshTTL:     cfg.RefreshTTL,
 		Runners:        scanner.NewRegistry(cfg.ToolsentryBin, cfg.InjectevalBin),
 		MaxInputBytes:  cfg.MaxInputBytes,
 		Limiter:        ratelimit.New(rdb, "scanhub:ratelimit"),

@@ -55,6 +55,7 @@ func (q *recordingQueue) PublishCancel(_ context.Context, id string) error {
 type testServer struct {
 	t     *testing.T
 	h     http.Handler
+	srv   *Server
 	queue *recordingQueue
 	store *store.Store
 }
@@ -69,10 +70,11 @@ func newTestServer(t *testing.T) *testServer {
 		Cancels:       q,
 		Tokens:        auth.NewTokens([]byte(strings.Repeat("k", 32)), time.Hour),
 		Runners:       scanner.NewRegistry("toolsentry", "injecteval"),
+		RefreshTTL:    24 * time.Hour,
 		MaxInputBytes: 64 << 10,
 		Log:           discard,
 	}
-	return &testServer{t: t, h: s.Handler(), queue: q, store: st}
+	return &testServer{t: t, h: s.Handler(), srv: s, queue: q, store: st}
 }
 
 // do sends a request and decodes a JSON response into out when given.

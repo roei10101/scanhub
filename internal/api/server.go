@@ -31,8 +31,11 @@ type Server struct {
 	Queue Enqueuer
 	// Cancels notifies workers of canceled scans. Nil means a running
 	// scan finishes its attempt before the cancel takes effect.
-	Cancels       CancelPublisher
-	Tokens        *auth.Tokens
+	Cancels CancelPublisher
+	Tokens  *auth.Tokens
+	// RefreshTTL is the lifetime of refresh tokens. Zero turns refresh
+	// tokens off: login returns only an access token.
+	RefreshTTL    time.Duration
 	Runners       scanner.Registry
 	MaxInputBytes int64
 	Log           *slog.Logger
@@ -59,6 +62,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /v1/auth/register", s.limit("register", s.AuthRate, s.clientIP, s.register))
 	mux.HandleFunc("POST /v1/auth/login", s.limit("login", s.AuthRate, s.clientIP, s.login))
+	mux.HandleFunc("POST /v1/auth/refresh", s.limit("refresh", s.AuthRate, s.clientIP, s.refresh))
+	mux.HandleFunc("POST /v1/auth/logout", s.limit("logout", s.AuthRate, s.clientIP, s.logout))
 	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.limit("scans", s.ScanRate, s.byUser, s.createScan)))
 	mux.HandleFunc("GET /v1/scans", s.requireAuth(s.listScans))
 	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))

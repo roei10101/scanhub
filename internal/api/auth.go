@@ -31,9 +31,15 @@ type userResponse struct {
 }
 
 type tokenResponse struct {
-	AccessToken string    `json:"access_token"`
-	TokenType   string    `json:"token_type"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	AccessToken      string     `json:"access_token"`
+	TokenType        string     `json:"token_type"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	RefreshToken     string     `json:"refresh_token,omitempty"`
+	RefreshExpiresAt *time.Time `json:"refresh_expires_at,omitempty"`
+}
+
+type refreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
 }
 
 func validEmail(s string) bool {
@@ -99,12 +105,93 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	token, exp, err := s.Tokens.Issue(u.ID)
+	resp, err := s.issueTokens(r.Context(), u.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresAt: exp})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// issueTokens returns an access token and, when refresh tokens are on,
+// the first refresh token of a new family.
+func (s *Server) issueTokens(ctx context.Context, userID uuid.UUID) (tokenResponse, error) {
+	access, exp, err := s.Tokens.Issue(userID)
+	if err != nil {
+		return tokenResponse{}, err
+	}
+	resp := tokenResponse{AccessToken: access, TokenType: "Bearer", ExpiresAt: exp}
+	if s.RefreshTTL <= 0 {
+		return resp, nil
+	}
+	refresh, hash := auth.NewRefreshToken()
+	refreshExp := time.Now().Add(s.RefreshTTL).UTC()
+	if err := s.Store.CreateRefreshToken(ctx, userID, uuid.New(), hash, refreshExp); err != nil {
+		return tokenResponse{}, err
+	}
+	resp.RefreshToken, resp.RefreshExpiresAt = refresh, &refreshExp
+	return resp, nil
+}
+
+// refresh exchanges a refresh token for a new access token and a new
+// refresh token. The presented token stops working.
+func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
+	if s.RefreshTTL <= 0 {
+		writeError(w, http.StatusNotFound, "")
+		return
+	}
+	var req refreshRequest
+	if err := decodeJSON(w, r, authBodyLimit, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if req.RefreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token is required")
+		return
+	}
+	next, nextHash := auth.NewRefreshToken()
+	nextExp := time.Now().Add(s.RefreshTTL).UTC()
+	userID, err := s.Store.RotateRefreshToken(r.Context(), auth.HashRefreshToken(req.RefreshToken), nextHash, nextExp)
+	if errors.Is(err, store.ErrRefreshReused) {
+		s.Log.Warn("refresh token reuse; token family revoked", "request_id", requestIDFrom(r.Context()))
+	}
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrRefreshReused) {
+		// One message for unknown, expired, revoked and reused tokens.
+		writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	access, exp, err := s.Tokens.Issue(userID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tokenResponse{
+		AccessToken: access, TokenType: "Bearer", ExpiresAt: exp,
+		RefreshToken: next, RefreshExpiresAt: &nextExp,
+	})
+}
+
+// logout revokes a refresh token and every token rotated from the same
+// login. Access tokens already issued stay valid until they expire.
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	var req refreshRequest
+	if err := decodeJSON(w, r, authBodyLimit, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if req.RefreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token is required")
+		return
+	}
+	if err := s.Store.RevokeRefreshFamily(r.Context(), auth.HashRefreshToken(req.RefreshToken)); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // requireAuth rejects requests without a valid bearer token and puts
