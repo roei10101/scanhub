@@ -57,7 +57,7 @@ paths:
   /v1/auth/login:
     post:
       tags: [auth]
-      summary: Exchange email and password for an access token
+      summary: Exchange email and password for an access and a refresh token
       operationId: login
       security: []
       requestBody:
@@ -77,6 +77,57 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Exchange a refresh token for new tokens
+      description: |
+        Returns a new access token and a new refresh token; the refresh
+        token sent in the request stops working. Sending a refresh token
+        that was already used revokes every token from the same login, so
+        a stolen copy is useless once either party refreshes.
+      operationId: refresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: Tokens issued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401":
+          description: The refresh token is unknown, expired, revoked or was already used.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a refresh token
+      description: |
+        Revokes the refresh token and every token rotated from the same
+        login. Access tokens already issued stay valid until they expire.
+        Unknown tokens are accepted, so logging out twice succeeds.
+      operationId: logout
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "204":
+          description: Logged out.
+        "400": { $ref: "#/components/responses/BadRequest" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
   /v1/scans:
@@ -293,6 +344,16 @@ components:
         access_token: { type: string }
         token_type: { type: string, const: Bearer }
         expires_at: { type: string, format: date-time }
+        refresh_token:
+          type: string
+          description: Opaque; present unless the server has refresh tokens turned off.
+        refresh_expires_at: { type: string, format: date-time }
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
 
     CreateScan:
       description: The shape of `input` depends on `kind`.
