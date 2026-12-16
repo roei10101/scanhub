@@ -118,3 +118,17 @@ func TestLoadMetricsAddr(t *testing.T) {
 		t.Errorf("metrics on the API port was accepted: %v", err)
 	}
 }
+
+func TestLoadRefreshTTLZeroTurnsRefreshTokensOff(t *testing.T) {
+	cfg, err := load(env(map[string]string{
+		"SCANHUB_DATABASE_URL": "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":   strings.Repeat("x", 32),
+		"SCANHUB_REFRESH_TTL":  "0",
+	}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.RefreshTTL != 0 {
+		t.Errorf("RefreshTTL = %s, want 0", cfg.RefreshTTL)
+	}
+}

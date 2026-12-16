@@ -83,6 +83,13 @@ func load(getenv func(string) string) (Config, error) {
 		}
 		return d
 	}
+	// durOrOff is dur that also accepts "0" for "turned off".
+	durOrOff := func(key string, def time.Duration) time.Duration {
+		if getenv(key) == "0" {
+			return 0
+		}
+		return dur(key, def)
+	}
 	num := func(key string, def int64) int64 {
 		v := getenv(key)
 		if v == "" {
@@ -116,7 +123,7 @@ func load(getenv func(string) string) (Config, error) {
 		RedisURL:          str("SCANHUB_REDIS_URL", "redis://localhost:6379/0"),
 		JWTSecret:         []byte(getenv("SCANHUB_JWT_SECRET")),
 		TokenTTL:          dur("SCANHUB_TOKEN_TTL", 15*time.Minute),
-		RefreshTTL:        dur("SCANHUB_REFRESH_TTL", 30*24*time.Hour),
+		RefreshTTL:        durOrOff("SCANHUB_REFRESH_TTL", 30*24*time.Hour),
 		ScanTimeout:       dur("SCANHUB_SCAN_TIMEOUT", 2*time.Minute),
 		RetryBaseDelay:    dur("SCANHUB_RETRY_BASE_DELAY", 5*time.Second),
 		RetryMaxDelay:     dur("SCANHUB_RETRY_MAX_DELAY", 2*time.Minute),
