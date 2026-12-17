@@ -12,6 +12,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   trades it for new tokens and `POST /v1/auth/logout` revokes the login.
   Reusing a rotated token revokes every token from that login. Lifetime
   set with `SCANHUB_REFRESH_TTL` (default 30 days, `0` to turn off) (#9).
+- `Idempotency-Key` header on `POST /v1/scans`: a retry with the same key
+  returns the original scan (`200`, `Idempotent-Replayed: true`) instead
+  of queueing another, and a key reused with a different request is a
+  `422`. Migration `0004` adds the key to the scans table.
 
 - HTTP API: registration, login with JWT bearer tokens, submitting, listing
   (cursor pagination), fetching and canceling scans.

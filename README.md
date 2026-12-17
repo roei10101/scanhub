@@ -122,6 +122,23 @@ interactive reference at `/docs`.
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
 
+`POST /v1/scans` takes an optional `Idempotency-Key` header, so a client
+that timed out can retry without starting the scan twice:
+
+```bash
+key=$(uuidgen)
+curl -sS -X POST "$API/v1/scans" -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $key" -H 'Content-Type: application/json' \
+  -d '{"kind": "toolsentry", "input": {"document": []}}'
+```
+
+The first request returns `202`. Repeating it with the same key returns
+`200`, `Idempotent-Replayed: true` and the original scan as it is now;
+nothing new is queued. Reusing a key with a different body is a `422`.
+Keys are per user and are stored on the scan row, so they expire with the
+retention purge. A scan that failed because the queue was down releases
+its key, and the retry starts a fresh scan.
+
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
 details (`application/problem+json`). Every response carries an
 `X-Request-ID` that also appears in the logs.
@@ -250,6 +267,14 @@ from that login, because either the client or a thief has a stale copy and
 the server cannot tell which ([OAuth 2.0 Security BCP, section
 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)). Logout revokes
 the login, but an access token already handed out works until it expires.
+
+**Idempotency keys on the scan row.** A separate key table would need its
+own expiry job and a second write per request. Storing the key and a
+SHA-256 of the request on the scan, with a partial unique index on
+`(user_id, idempotency_key)`, makes the check one `INSERT ... ON CONFLICT
+DO NOTHING` that is atomic under concurrent retries, and the existing
+retention purge expires keys with their scans. The cost is that a key is
+only remembered as long as its scan is.
 
 ## Security model
 
