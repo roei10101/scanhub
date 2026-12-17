@@ -135,6 +135,17 @@ paths:
       tags: [scans]
       summary: Submit a scan
       operationId: createScan
+      description: |
+        Send an `Idempotency-Key` to make retries safe: a repeat of the same
+        request with the same key returns the scan the first one created
+        (200, `Idempotent-Replayed: true`) instead of queueing another. Keys
+        are scoped to your account and live as long as the scan.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Client-chosen key, such as a UUID. Printable ASCII, no spaces.
+          schema: { type: string, minLength: 1, maxLength: 255, pattern: "^[!-~]+$" }
       requestBody:
         required: true
         content:
@@ -170,6 +181,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scan" }
+        "200":
+          description: |
+            Replay of an earlier request with the same `Idempotency-Key`.
+            The body is that scan as it is now; nothing new is queued.
+          headers:
+            Location:
+              description: URL of the original scan.
+              schema: { type: string }
+            Idempotent-Replayed:
+              description: Always `true` on a replay.
+              schema: { type: string, enum: ["true"] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scan" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413":
@@ -178,7 +203,9 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "422":
-          description: Unknown kind or an input the scanner would reject.
+          description: |
+            Unknown kind, an input the scanner would reject, or an
+            `Idempotency-Key` that was already used with a different request.
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
