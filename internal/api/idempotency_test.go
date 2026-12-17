@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,5 +95,21 @@ func TestInvalidIdempotencyKey(t *testing.T) {
 	}
 	if len(ts.queue.ids) != 0 {
 		t.Errorf("invalid keys queued jobs: %v", ts.queue.ids)
+	}
+}
+
+func TestRetryAfterQueueOutageStartsNewScan(t *testing.T) {
+	ts := newTestServer(t)
+	tok := ts.signup("dana@example.com")
+	body := `{"kind": "toolsentry", "input": {"document": []}}`
+
+	ts.queue.fail = errors.New("redis: connection refused")
+	if rec := ts.postScan(tok, "k", body); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", rec.Code)
+	}
+	ts.queue.fail = nil
+	rec := ts.postScan(tok, "k", body)
+	if rec.Code != http.StatusAccepted || len(ts.queue.ids) != 1 {
+		t.Fatalf("retry: status %d, queued %v", rec.Code, ts.queue.ids)
 	}
 }

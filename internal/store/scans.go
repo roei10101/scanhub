@@ -252,10 +252,13 @@ func (s *Store) missingOrConflict(ctx context.Context, id uuid.UUID) error {
 }
 
 // AbandonScan fails a scan that never reached the queue, for example
-// because Redis was down when it was submitted.
+// because Redis was down when it was submitted. Its idempotency key is
+// released: the failure was not the client's, so a retry with the same
+// key should start a new scan rather than replay this one.
 func (s *Store) AbandonScan(ctx context.Context, id uuid.UUID, msg string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE scans SET status = 'failed', error = $2, finished_at = now()
+		`UPDATE scans SET status = 'failed', error = $2, finished_at = now(),
+		        idempotency_key = NULL, request_hash = NULL
 		 WHERE id = $1 AND status = 'queued'`, id, msg)
 	if err != nil {
 		return err
