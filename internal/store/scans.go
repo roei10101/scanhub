@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,10 @@ const (
 // requested transition, such as canceling a scan that already finished.
 var ErrConflict = errors.New("scan is not in a state that allows this")
 
+// ErrIdempotencyMismatch is returned when an idempotency key is reused
+// with a different request.
+var ErrIdempotencyMismatch = errors.New("idempotency key was already used with a different request")
+
 // Scan is one job and, once finished, its result.
 type Scan struct {
 	ID         uuid.UUID
@@ -71,6 +76,49 @@ func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, kind Kind, inp
 	return scanRow(s.pool.QueryRow(ctx,
 		`INSERT INTO scans (user_id, kind, input) VALUES ($1, $2, $3) RETURNING `+scanColumns,
 		userID, kind, input))
+}
+
+// CreateScanIdempotent stores a new queued scan under an idempotency key,
+// unless the user already created one with that key. created reports
+// which happened. Reusing a key with a different requestHash returns
+// ErrIdempotencyMismatch. The insert is atomic, so two concurrent requests
+// with the same key get the same scan.
+func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, kind Kind, input json.RawMessage, key string, requestHash []byte) (scan Scan, created bool, err error) {
+	// Two rounds at most: the scan a key points to can be purged between
+	// the insert and the lookup, and then the insert succeeds next time.
+	for range 2 {
+		scan, err = scanRow(s.pool.QueryRow(ctx,
+			`INSERT INTO scans (user_id, kind, input, idempotency_key, request_hash)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+			 RETURNING `+scanColumns,
+			userID, kind, input, key, requestHash))
+		if err == nil {
+			return scan, true, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Scan{}, false, err
+		}
+
+		// The key exists: return the scan it created, if the request matches.
+		var stored []byte
+		err = s.pool.QueryRow(ctx,
+			`SELECT `+scanColumns+`, request_hash FROM scans
+			 WHERE user_id = $1 AND idempotency_key = $2`, userID, key).
+			Scan(&scan.ID, &scan.UserID, &scan.Kind, &scan.Status, &scan.Input, &scan.Result, &scan.Error,
+				&scan.Attempts, &scan.CreatedAt, &scan.StartedAt, &scan.FinishedAt, &stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return Scan{}, false, err
+		}
+		if !bytes.Equal(stored, requestHash) {
+			return Scan{}, false, ErrIdempotencyMismatch
+		}
+		return scan, false, nil
+	}
+	return Scan{}, false, errors.New("idempotency key lookup kept racing with purges")
 }
 
 // GetScan returns a scan owned by userID.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,5 +245,73 @@ func TestPurgeFinished(t *testing.T) {
 	}
 	if _, err := s.GetScan(ctx, u.ID, done.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("finished scan still there: %v", err)
+	}
+}
+
+func TestCreateScanIdempotent(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+	other := newUser(t, s, "other@example.com")
+	input := json.RawMessage(`{"tools": []}`)
+	hash := []byte("hash-a")
+
+	first, created, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", hash)
+	if err != nil || !created {
+		t.Fatalf("first: created=%v err=%v", created, err)
+	}
+	again, created, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", hash)
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("replay: id=%v created=%v err=%v, want %v", again.ID, created, err, first.ID)
+	}
+
+	if _, _, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", []byte("hash-b")); !errors.Is(err, store.ErrIdempotencyMismatch) {
+		t.Errorf("different request: err = %v, want ErrIdempotencyMismatch", err)
+	}
+
+	// Keys are per user.
+	theirs, created, err := s.CreateScanIdempotent(ctx, other.ID, store.KindToolsentry, input, "key-1", hash)
+	if err != nil || !created || theirs.ID == first.ID {
+		t.Errorf("other user: id=%v created=%v err=%v", theirs.ID, created, err)
+	}
+}
+
+func TestCreateScanIdempotentConcurrent(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+
+	const n = 8
+	ids := make(chan string, n)
+	errs := make(chan error, n)
+	var created atomic.Int32
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sc, ok, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`), "same", []byte("h"))
+			if err != nil {
+				errs <- err
+				return
+			}
+			if ok {
+				created.Add(1)
+			}
+			ids <- sc.ID.String()
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for id := range ids {
+		seen[id] = true
+	}
+	if len(seen) != 1 || created.Load() != 1 {
+		t.Fatalf("%d distinct scans, %d created; want 1 and 1", len(seen), created.Load())
 	}
 }
