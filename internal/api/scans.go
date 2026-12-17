@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,7 +83,31 @@ func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	scan, err := s.Store.CreateScan(ctx, userIDFrom(ctx), store.Kind(req.Kind), req.Input)
+	key := r.Header.Get(idempotencyHeader)
+	var scan store.Scan
+	var err error
+	if key == "" {
+		scan, err = s.Store.CreateScan(ctx, userIDFrom(ctx), store.Kind(req.Kind), req.Input)
+	} else {
+		if msg := checkIdempotencyKey(key); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		var created bool
+		scan, created, err = s.Store.CreateScanIdempotent(ctx, userIDFrom(ctx), store.Kind(req.Kind), req.Input, key, requestHash(req))
+		if errors.Is(err, store.ErrIdempotencyMismatch) {
+			writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request")
+			return
+		}
+		if err == nil && !created {
+			// A retry: report the scan the first request started, as it
+			// is now, without queueing it again.
+			w.Header().Set("Idempotent-Replayed", "true")
+			w.Header().Set("Location", "/v1/scans/"+scan.ID.String())
+			writeJSON(w, http.StatusOK, toScanResponse(scan))
+			return
+		}
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -98,6 +124,42 @@ func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", "/v1/scans/"+scan.ID.String())
 	writeJSON(w, http.StatusAccepted, toScanResponse(scan))
+}
+
+// idempotencyHeader lets a client retry POST /v1/scans safely: the same
+// key from the same user returns the scan the first request created.
+const idempotencyHeader = "Idempotency-Key"
+
+// maxIdempotencyKey bounds the stored key; a UUID needs 36 characters.
+const maxIdempotencyKey = 255
+
+// checkIdempotencyKey returns a problem detail for an unusable key, or "".
+func checkIdempotencyKey(key string) string {
+	if len(key) > maxIdempotencyKey {
+		return fmt.Sprintf("Idempotency-Key must be at most %d characters", maxIdempotencyKey)
+	}
+	for _, c := range []byte(key) {
+		if c < 0x21 || c > 0x7e {
+			return "Idempotency-Key must be printable ASCII without spaces"
+		}
+	}
+	return ""
+}
+
+// requestHash fingerprints a create request so a reused key can be told
+// apart from a retry. Insignificant whitespace in the input is ignored;
+// object key order is not, which matches what a retry sends.
+func requestHash(req createScanRequest) []byte {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, req.Input); err != nil {
+		compact.Reset()
+		compact.Write(req.Input)
+	}
+	h := sha256.New()
+	h.Write([]byte(req.Kind))
+	h.Write([]byte{0})
+	h.Write(compact.Bytes())
+	return h.Sum(nil)
 }
 
 func (s *Server) kinds() []string {
