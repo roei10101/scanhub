@@ -26,6 +26,7 @@ import (
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
 	"github.com/roei10101/scanhub/internal/testdb"
+	"github.com/roei10101/scanhub/internal/webhook"
 	"github.com/roei10101/scanhub/internal/worker"
 )
 
@@ -81,6 +82,8 @@ func newStack(t *testing.T) *stack {
 		Runners:       scanner.Registry{"toolsentry": echoRunner{}},
 		MaxInputBytes: 1 << 16,
 		Log:           quiet,
+		// The receivers in these tests listen on loopback.
+		Callbacks: api.CallbackPolicy{Enabled: true, AllowPrivate: true},
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -152,9 +155,12 @@ func (s *stack) startWorker(ctx context.Context, consumerID string) {
 		ScanTimeout: 5 * time.Second,
 		PollTimeout: 100 * time.Millisecond,
 		Log:         quiet,
+		Notifier:    &webhook.Sender{Secret: callbackSecret, Client: webhook.NewClient(true)},
 	}
 	go w.Run(ctx)
 }
+
+var callbackSecret = []byte(strings.Repeat("c", 32))
 
 func TestSubmitAndComplete(t *testing.T) {
 	s := newStack(t)
@@ -168,6 +174,59 @@ func TestSubmitAndComplete(t *testing.T) {
 	done := s.waitFor(created.ID)
 	if done.Status != "succeeded" || !strings.Contains(string(done.Result), `"echo"`) {
 		t.Errorf("scan ended as %s with result %s", done.Status, done.Result)
+	}
+}
+
+func TestCallbackAnnouncesFinishedScan(t *testing.T) {
+	s := newStack(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.startWorker(ctx, "w1")
+
+	type delivery struct {
+		sig  string
+		body []byte
+	}
+	got := make(chan delivery, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- delivery{r.Header.Get(webhook.SignatureHeader), body}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+
+	var created scan
+	s.post("/v1/scans", `{"kind": "toolsentry", "input": {"document": []}, "callback_url": "`+receiver.URL+`/hook"}`,
+		http.StatusAccepted, &created)
+
+	var d delivery
+	select {
+	case d = <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no callback within 10s")
+	}
+	if err := webhook.Verify(callbackSecret, d.sig, d.body, time.Now(), time.Minute); err != nil {
+		t.Fatalf("signature: %v", err)
+	}
+	var ev struct {
+		Type string `json:"type"`
+		Data struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(d.body, &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Type != "scan.finished" || ev.Data.ID != created.ID || ev.Data.Status != "succeeded" {
+		t.Errorf("event = %s", d.body)
+	}
+	// The callback goes out after the result is stored, so the scan
+	// must already read as finished.
+	var now scan
+	s.request("GET", "/v1/scans/"+created.ID, "", http.StatusOK, &now)
+	if now.Status != "succeeded" {
+		t.Errorf("scan is %s when its callback arrived", now.Status)
 	}
 }
 
