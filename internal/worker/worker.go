@@ -60,12 +60,17 @@ type Worker struct {
 	// that off.
 	Metrics *metrics.Metrics
 
+	// Notifier sends the callbacks of scans that ask for one. Nil
+	// turns callbacks off.
+	Notifier Notifier
+
 	// PollTimeout is how long one Dequeue call blocks. Shorter values
 	// make shutdown faster at the cost of more Redis round trips.
 	PollTimeout time.Duration
 
-	mu      sync.Mutex
-	running map[string]context.CancelCauseFunc
+	mu        sync.Mutex
+	running   map[string]context.CancelCauseFunc
+	notifying sync.WaitGroup
 }
 
 // errCanceledByUser is the cause attached to an attempt stopped by Cancel.
@@ -102,7 +107,7 @@ func (w *Worker) track(jobID string, stop context.CancelCauseFunc) (untrack func
 }
 
 // Run processes jobs until ctx is canceled, then waits for scans that
-// are already running to finish.
+// are already running to finish and for their callbacks to be sent.
 func (w *Worker) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	for range w.Concurrency {
@@ -113,6 +118,7 @@ func (w *Worker) Run(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+	w.WaitCallbacks()
 }
 
 func (w *Worker) loop(ctx context.Context) {
@@ -205,12 +211,14 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeSucceeded)
+		w.notify(ctx, scan, store.StatusSucceeded, "")
 	case scanner.IsPermanent(runErr) || scan.Attempts >= MaxAttempts:
 		log.Warn("scan failed", "err", runErr)
 		if err := w.Store.FailScan(ctx, id, runErr.Error()); err != nil {
 			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeFailed)
+		w.notify(ctx, scan, store.StatusFailed, runErr.Error())
 	default:
 		delay := w.Retry.Delay(scan.Attempts)
 		log.Warn("scan attempt failed, retrying", "err", runErr, "retry_in", delay)

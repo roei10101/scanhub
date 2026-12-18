@@ -32,6 +32,7 @@ type Metrics struct {
 	scanDuration  *prometheus.HistogramVec
 	scanRetries   *prometheus.CounterVec
 	recovered     prometheus.Counter
+	callbacks     *prometheus.CounterVec
 }
 
 // New returns a fresh set of collectors on their own registry, together
@@ -68,11 +69,17 @@ func New() *Metrics {
 			Name:      "recovered_jobs_total",
 			Help:      "Jobs taken back from workers whose heartbeat expired.",
 		}),
+		callbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "callbacks_total",
+			Help:      "Scan callbacks after all retries, by outcome (delivered or failed).",
+		}, []string{"outcome"}),
 	}
 	m.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.httpDuration, m.scansFinished, m.scanDuration, m.scanRetries, m.recovered,
+		m.callbacks,
 	)
 	return m
 }
@@ -122,4 +129,16 @@ func (m *Metrics) JobsRecovered(n int) {
 		return
 	}
 	m.recovered.Add(float64(n))
+}
+
+// CallbackSent counts a callback delivery that ended, after retries.
+func (m *Metrics) CallbackSent(delivered bool) {
+	if m == nil {
+		return
+	}
+	outcome := "failed"
+	if delivered {
+		outcome = "delivered"
+	}
+	m.callbacks.WithLabelValues(outcome).Inc()
 }
