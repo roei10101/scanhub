@@ -5,7 +5,8 @@ info:
   summary: Run MCP tool scans and prompt-injection evaluations as background jobs.
   description: |
     Submit a scan, get back a job ID right away, and poll it until the
-    worker has stored the result. Every request except registration,
+    worker has stored the result, or pass a `callback_url` to be told when
+    it finishes (see the `scanFinished` webhook). Every request except registration,
     login and the health probes needs a bearer token from `/v1/auth/login`.
 
     Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
@@ -325,6 +326,48 @@ paths:
         "200": { description: Ready to take traffic. }
         "503": { description: A dependency is unreachable. }
 
+webhooks:
+  scanFinished:
+    post:
+      tags: [scans]
+      summary: A scan finished
+      operationId: scanFinished
+      description: |
+        Sent to a scan's `callback_url` once it succeeds or fails. Canceled
+        scans send nothing. The body has no result: fetch it with
+        `GET /v1/scans/{id}`.
+
+        Verify `Scanhub-Signature` before acting on a delivery. It reads
+        `t=<unix seconds>,v1=<hex>`, where the hex is the HMAC-SHA256 of
+        `<unix seconds>.<raw body>` keyed with the server's callback secret.
+        Reject timestamps more than a few minutes old.
+
+        Answer with any 2xx. Timeouts, 408, 429 and 5xx are retried a few
+        times with backoff; other statuses and redirects are not. A retry
+        keeps the same delivery ID, so deduplicate on it.
+      security: []
+      parameters:
+        - name: Scanhub-Signature
+          in: header
+          required: true
+          schema: { type: string }
+        - name: Scanhub-Event
+          in: header
+          required: true
+          schema: { type: string, const: scan.finished }
+        - name: Scanhub-Delivery
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScanFinishedEvent" }
+      responses:
+        "2XX":
+          description: Delivery accepted.
+
 components:
   securitySchemes:
     bearerAuth:
@@ -420,6 +463,7 @@ components:
       properties:
         kind: { type: string, const: toolsentry }
         input: { $ref: "#/components/schemas/ToolsentryInput" }
+        callback_url: { $ref: "#/components/schemas/CallbackURL" }
 
     InjectevalScan:
       type: object
@@ -428,6 +472,39 @@ components:
       properties:
         kind: { type: string, const: injecteval }
         input: { $ref: "#/components/schemas/InjectevalInput" }
+        callback_url: { $ref: "#/components/schemas/CallbackURL" }
+
+    CallbackURL:
+      type: string
+      format: uri
+      maxLength: 2048
+      description: |
+        Absolute `https` URL that receives a signed `scan.finished` event
+        when the scan succeeds or fails. Loopback, private and link-local
+        hosts are refused. Rejected with 422 when the server has callbacks
+        turned off.
+      examples: [https://hooks.example.com/scanhub]
+
+    ScanFinishedEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Delivery ID, the same across retries. Also sent as `Scanhub-Delivery`.
+        type: { type: string, const: scan.finished }
+        created_at: { type: string, format: date-time }
+        data:
+          type: object
+          required: [id, kind, status, attempts, finished_at]
+          properties:
+            id: { type: string, format: uuid }
+            kind: { type: string, enum: [toolsentry, injecteval] }
+            status: { type: string, enum: [succeeded, failed] }
+            error: { type: string }
+            attempts: { type: integer, minimum: 1 }
+            finished_at: { type: string, format: date-time }
 
     ToolsentryInput:
       type: object
@@ -492,6 +569,9 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
+        callback_url:
+          type: string
+          description: The callback URL given at submission. Absent when there is none.
 
     Problem:
       type: object

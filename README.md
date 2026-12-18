@@ -147,6 +147,30 @@ Keys are per user and are stored on the scan row, so they expire with the
 retention purge. A scan that failed because the queue was down releases
 its key, and the retry starts a fresh scan.
 
+### Callbacks
+
+Instead of polling, add a `callback_url` when submitting. Once the scan
+succeeds or fails, the worker posts a `scan.finished` event to it:
+
+```http
+POST /scanhub HTTP/1.1
+Content-Type: application/json
+Scanhub-Event: scan.finished
+Scanhub-Delivery: 3f0c9e4e-5d4b-4c55-9a43-0f51c1d6e2a7
+Scanhub-Signature: t=1797600000,v1=5b1f...e9
+
+{"id": "3f0c9e4e-...", "type": "scan.finished", "created_at": "...",
+ "data": {"id": "<scan id>", "kind": "toolsentry", "status": "succeeded",
+          "attempts": 1, "finished_at": "..."}}
+```
+
+The body has no result; fetch it with `GET /v1/scans/{id}`. The signature
+is the HMAC-SHA256 of `<t>.<raw body>` with `SCANHUB_CALLBACK_SECRET`.
+Check it and the timestamp, then compare in constant time, before trusting
+a delivery. A delivery is tried up to three times with backoff when it
+times out or gets `408`, `429` or `5xx`, always under the same delivery ID.
+Canceled scans send nothing.
+
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
 details (`application/problem+json`). Every response carries an
 `X-Request-ID` that also appears in the logs.
@@ -173,6 +197,8 @@ All settings are environment variables.
 | `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user |
 | `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
 | `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
+| `SCANHUB_CALLBACK_SECRET` | off | Signs scan callbacks; at least 32 bytes. Unset, `callback_url` is rejected |
+| `SCANHUB_CALLBACK_ALLOW_PRIVATE` | `false` | Allow `http` and private hosts for callbacks; local development only |
 | `SCANHUB_TOOLSENTRY_BIN` | `toolsentry` | Scanner executables |
 | `SCANHUB_INJECTEVAL_BIN` | `injecteval` | |
 | `INJECTEVAL_API_KEY`, `INJECTEVAL_BASE_URL` | | Passed to injecteval only |
@@ -192,6 +218,7 @@ serve `GET /metrics` on that address, separate from the API port:
 | `scanhub_scan_duration_seconds` | `kind` | Histogram of single attempts |
 | `scanhub_scan_retries_total` | `kind` | Transient failures sent back for another attempt |
 | `scanhub_recovered_jobs_total` | | Jobs taken back from workers that died |
+| `scanhub_callbacks_total` | `outcome` | `delivered` or `failed`, counted once per event after retries |
 | `scanhub_queue_pending_jobs`, `scanhub_queue_delayed_jobs` | | Read from Redis on each scrape |
 
 The queue gauges describe the shared queue, so every process reports the
@@ -284,6 +311,13 @@ DO NOTHING` that is atomic under concurrent retries, and the existing
 retention purge expires keys with their scans. The cost is that a key is
 only remembered as long as its scan is.
 
+**Callbacks are best effort; the API is the record.** Deliveries are sent
+from the worker's memory after the outcome is stored, not from an outbox
+table. A worker that dies mid-retry loses that delivery, which an outbox
+would prevent at the cost of another table and a dispatcher. Since the
+event only says "go look" and carries no result, a receiver that misses
+one can catch up by listing scans with `?status=succeeded,failed`.
+
 ## Security model
 
 - Passwords: bcrypt (cost 12), 10–72 bytes. Login takes the same time and
@@ -302,6 +336,12 @@ only remembered as long as its scan is.
 - Rate limits in Redis, shared by every API instance: login and
   registration per client IP, scan submission per user. If Redis is down
   the limiter lets requests through rather than locking everyone out.
+- Callback URLs are an SSRF vector, so they are checked twice: the API
+  accepts only absolute `https` URLs without credentials or private
+  literals, and the worker's HTTP client checks the resolved address right
+  before every connect, refusing loopback, private, link-local, carrier NAT
+  and NAT64 ranges. That also covers DNS rebinding. Redirects are not
+  followed and environment proxies are ignored.
 - The API image is distroless and non-root; only the worker image contains
   Python and the scanners.
 
@@ -355,7 +395,8 @@ internal/db         pool and embedded migrations
 internal/queue      Redis reliable queue
 internal/scanner    subprocess runner, toolsentry and injecteval adapters
 internal/store      Postgres repositories
-internal/worker     job loop, retries, heartbeat and recovery
+internal/webhook    signed callback delivery and its SSRF guard
+internal/worker     job loop, retries, heartbeat, recovery and callbacks
 internal/e2e        API + queue + worker + database together
 ```
 
@@ -365,6 +406,9 @@ internal/e2e        API + queue + worker + database together
   valid for up to `SCANHUB_TOKEN_TTL`.
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
+- Callbacks are signed with one server-wide secret; there are no per-user
+  secrets or rotation yet, and a delivery still retrying when its worker
+  stops is lost.
 
 ## License
 

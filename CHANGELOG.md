@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `callback_url` on `POST /v1/scans`: once the scan succeeds or fails, the
+  worker posts a `scan.finished` event signed with HMAC-SHA256
+  (`Scanhub-Signature`), retrying timeouts, 408, 429 and 5xx. Turned on
+  with `SCANHUB_CALLBACK_SECRET`.
+- An SSRF guard for callbacks: URLs are validated by the API, and every
+  connection is checked against loopback, private, link-local, carrier NAT
+  and NAT64 ranges after DNS resolution. Redirects are not followed.
+- `scanhub_callbacks_total` metric by outcome.
+- Migration `0005_scan_callbacks`.
+
 ## [0.1.0] - 2026-12-18
 
 First release.
