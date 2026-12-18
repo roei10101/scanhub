@@ -227,6 +227,26 @@ paths:
           in: query
           description: The `next_cursor` from the previous page.
           schema: { type: string }
+        - name: kind
+          in: query
+          description: |
+            Only scans of these kinds. Repeat the parameter or separate
+            values with commas.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [toolsentry, injecteval] }
+        - name: status
+          in: query
+          description: |
+            Only scans in these states, e.g. `status=failed,canceled`.
+            Repeat the parameter or separate values with commas.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [queued, running, succeeded, failed, canceled] }
       responses:
         "200":
           description: One page of scans.

@@ -16,6 +16,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   returns the original scan (`200`, `Idempotent-Replayed: true`) instead
   of queueing another, and a key reused with a different request is a
   `422`. Migration `0004` adds the key to the scans table.
+- `kind` and `status` filters on `GET /v1/scans`, each taking one or more
+  values (`?status=failed,canceled`). They combine with cursor
+  pagination; an unknown value is a `400`.
 
 - HTTP API: registration, login with JWT bearer tokens, submitting, listing
   (cursor pagination), fetching and canceling scans.

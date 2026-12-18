@@ -117,10 +117,18 @@ interactive reference at `/docs`.
 | `POST` | `/v1/auth/refresh` | Trade a refresh token for new tokens (rotating) |
 | `POST` | `/v1/auth/logout` | Revoke a refresh token and the login it belongs to |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
-| `GET` | `/v1/scans?limit=&cursor=` | Your scans, newest first, cursor-paginated |
+| `GET` | `/v1/scans?limit=&cursor=&kind=&status=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
+
+`kind` and `status` take one value, several comma-separated values or a
+repeated parameter, so a CI job can fetch only what needs attention:
+
+```bash
+curl -s "$API/v1/scans?status=failed,canceled&kind=toolsentry" \
+  -H "Authorization: Bearer $TOKEN" | jq '.scans[] | {id, status, error}'
+```
 
 `POST /v1/scans` takes an optional `Idempotency-Key` header, so a client
 that timed out can retry without starting the scan twice:
