@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -209,5 +210,73 @@ func TestListScansFilters(t *testing.T) {
 		if c := ts.do("GET", "/v1/scans?"+q, tok, nil, nil); c != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", q, c)
 		}
+	}
+}
+
+func TestCreateScanCallbackURL(t *testing.T) {
+	const hook = "https://hooks.example.com/scanhub"
+	withHook := func(url string) string {
+		return `{"kind": "toolsentry", "input": {"document": []}, "callback_url": "` + url + `"}`
+	}
+
+	t.Run("rejected when callbacks are off", func(t *testing.T) {
+		ts := newTestServer(t)
+		tok := ts.signup("dana@example.com")
+		if c := ts.do("POST", "/v1/scans", tok, withHook(hook), nil); c != http.StatusUnprocessableEntity {
+			t.Errorf("status %d, want 422", c)
+		}
+		if len(ts.queue.ids) != 0 {
+			t.Errorf("queued %v", ts.queue.ids)
+		}
+	})
+
+	ts := newTestServer(t)
+	ts.srv.Callbacks = CallbackPolicy{Enabled: true}
+	ts.h = ts.srv.Handler()
+	tok := ts.signup("dana@example.com")
+
+	for _, bad := range []string{"http://hooks.example.com/", "https://127.0.0.1/", "https://169.254.169.254/", "not a url"} {
+		if c := ts.do("POST", "/v1/scans", tok, withHook(bad), nil); c != http.StatusUnprocessableEntity {
+			t.Errorf("callback_url %q: status %d, want 422", bad, c)
+		}
+	}
+
+	var sc scanResponse
+	if c := ts.do("POST", "/v1/scans", tok, withHook(hook), &sc); c != http.StatusAccepted {
+		t.Fatalf("status %d", c)
+	}
+	if sc.CallbackURL != hook {
+		t.Errorf("callback_url = %q, want %q", sc.CallbackURL, hook)
+	}
+	var got scanResponse
+	ts.do("GET", "/v1/scans/"+sc.ID.String(), tok, nil, &got)
+	if got.CallbackURL != hook {
+		t.Errorf("GET callback_url = %q, want %q", got.CallbackURL, hook)
+	}
+}
+
+func TestCallbackURLIsPartOfIdempotentRequest(t *testing.T) {
+	ts := newTestServer(t)
+	ts.srv.Callbacks = CallbackPolicy{Enabled: true}
+	ts.h = ts.srv.Handler()
+	tok := ts.signup("dana@example.com")
+
+	send := func(url string) int {
+		body := `{"kind": "toolsentry", "input": {"document": []}, "callback_url": "` + url + `"}`
+		r := httptest.NewRequest(http.MethodPost, "/v1/scans", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set(idempotencyHeader, "retry-1")
+		rec := httptest.NewRecorder()
+		ts.h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	if c := send("https://a.example.com/"); c != http.StatusAccepted {
+		t.Fatalf("first: %d", c)
+	}
+	if c := send("https://a.example.com/"); c != http.StatusOK {
+		t.Errorf("replay: %d, want 200", c)
+	}
+	if c := send("https://b.example.com/"); c != http.StatusUnprocessableEntity {
+		t.Errorf("same key, other callback: %d, want 422", c)
 	}
 }

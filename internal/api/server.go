@@ -25,6 +25,17 @@ type CancelPublisher interface {
 	PublishCancel(ctx context.Context, id string) error
 }
 
+// CallbackPolicy controls the callback_url field of new scans. The
+// worker sends the callbacks; the API only accepts and checks the URLs.
+type CallbackPolicy struct {
+	// Enabled accepts callback URLs. Without it a scan that names one is
+	// rejected rather than silently never notified.
+	Enabled bool
+	// AllowPrivate accepts http and private or loopback hosts, for local
+	// development only.
+	AllowPrivate bool
+}
+
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
 	Store *store.Store
@@ -48,6 +59,8 @@ type Server struct {
 	ClientIPHeader string
 	// Metrics records request durations. Nil turns that off.
 	Metrics *metrics.Metrics
+	// Callbacks decides whether scans may carry a callback_url.
+	Callbacks CallbackPolicy
 	// Ready reports whether downstream dependencies are reachable.
 	Ready func(ctx context.Context) error
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
+	"github.com/roei10101/scanhub/internal/webhook"
 )
 
 const (
@@ -36,6 +37,8 @@ type scanResponse struct {
 	CreatedAt  time.Time       `json:"created_at"`
 	StartedAt  *time.Time      `json:"started_at"`
 	FinishedAt *time.Time      `json:"finished_at"`
+	// CallbackURL is left out for scans that have none.
+	CallbackURL string `json:"callback_url,omitempty"`
 }
 
 func toScanResponse(s store.Scan) scanResponse {
@@ -47,12 +50,14 @@ func toScanResponse(s store.Scan) scanResponse {
 		ID: s.ID, Kind: s.Kind, Status: s.Status, Input: s.Input, Result: result,
 		Error: s.Error, Attempts: s.Attempts,
 		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
+		CallbackURL: s.CallbackURL,
 	}
 }
 
 type createScanRequest struct {
-	Kind  string          `json:"kind"`
-	Input json.RawMessage `json:"input"`
+	Kind        string          `json:"kind"`
+	Input       json.RawMessage `json:"input"`
+	CallbackURL string          `json:"callback_url"`
 }
 
 func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +89,19 @@ func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.CallbackURL != "" {
+		if !s.Callbacks.Enabled {
+			writeError(w, http.StatusUnprocessableEntity, "callback_url is not supported: callbacks are turned off on this server")
+			return
+		}
+		if err := webhook.ValidateURL(req.CallbackURL, s.Callbacks.AllowPrivate); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+
 	ctx := r.Context()
-	newScan := store.NewScan{Kind: store.Kind(req.Kind), Input: req.Input}
+	newScan := store.NewScan{Kind: store.Kind(req.Kind), Input: req.Input, CallbackURL: req.CallbackURL}
 	key := r.Header.Get(idempotencyHeader)
 	var scan store.Scan
 	var err error
@@ -162,6 +178,8 @@ func requestHash(req createScanRequest) []byte {
 	h.Write([]byte(req.Kind))
 	h.Write([]byte{0})
 	h.Write(compact.Bytes())
+	h.Write([]byte{0})
+	h.Write([]byte(req.CallbackURL))
 	return h.Sum(nil)
 }
 
