@@ -170,3 +170,44 @@ func TestListScans(t *testing.T) {
 		}
 	}
 }
+
+func TestListScansFilters(t *testing.T) {
+	ts := newTestServer(t)
+	tok := ts.signup("dana@example.com")
+	var first, second scanResponse
+	ts.do("POST", "/v1/scans", tok, toolsentryScan, &first)
+	ts.do("POST", "/v1/scans", tok, toolsentryScan, &second)
+	if c := ts.do("POST", "/v1/scans/"+second.ID.String()+"/cancel", tok, nil, nil); c != http.StatusOK {
+		t.Fatalf("cancel: %d", c)
+	}
+
+	tests := []struct {
+		query string
+		want  int
+	}{
+		{"status=queued", 1},
+		{"status=canceled", 1},
+		{"status=queued,canceled", 2},
+		{"status=queued&status=canceled", 2},
+		{"status=failed", 0},
+		{"kind=toolsentry", 2},
+		{"kind=injecteval", 0},
+		{"kind=toolsentry&status=canceled", 1},
+	}
+	for _, tt := range tests {
+		var page listScansResponse
+		if c := ts.do("GET", "/v1/scans?"+tt.query, tok, nil, &page); c != http.StatusOK {
+			t.Errorf("%s: status %d", tt.query, c)
+			continue
+		}
+		if len(page.Scans) != tt.want {
+			t.Errorf("%s: %d scans, want %d", tt.query, len(page.Scans), tt.want)
+		}
+	}
+
+	for _, q := range []string{"status=done", "status=", "kind=nmap", "status=queued,bogus"} {
+		if c := ts.do("GET", "/v1/scans?"+q, tok, nil, nil); c != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", q, c)
+		}
+	}
+}

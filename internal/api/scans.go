@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -171,6 +173,41 @@ func (s *Server) kinds() []string {
 	return out
 }
 
+var (
+	allKinds    = []store.Kind{store.KindToolsentry, store.KindInjecteval}
+	allStatuses = []store.Status{
+		store.StatusQueued, store.StatusRunning, store.StatusSucceeded,
+		store.StatusFailed, store.StatusCanceled,
+	}
+)
+
+// queryEnum reads a list-valued query parameter. Values may be repeated
+// (?status=a&status=b) or comma-separated (?status=a,b); each must be
+// one of allowed. Duplicates are dropped.
+func queryEnum[T ~string](r *http.Request, name string, allowed []T) ([]T, error) {
+	var out []T
+	for _, raw := range r.URL.Query()[name] {
+		for _, v := range strings.Split(raw, ",") {
+			t := T(strings.TrimSpace(v))
+			if !slices.Contains(allowed, t) {
+				return nil, fmt.Errorf("%s must be one of %s", name, joinEnum(allowed))
+			}
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out, nil
+}
+
+func joinEnum[T ~string](values []T) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = string(v)
+	}
+	return strings.Join(parts, ", ")
+}
+
 type listScansResponse struct {
 	Scans      []scanResponse `json:"scans"`
 	NextCursor string         `json:"next_cursor,omitempty"`
@@ -186,8 +223,18 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
+	var filter store.ScanFilter
+	var err error
+	if filter.Kinds, err = queryEnum(r, "kind", allKinds); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if filter.Statuses, err = queryEnum(r, "status", allStatuses); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx := r.Context()
-	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), store.ScanFilter{}, r.URL.Query().Get("cursor"), limit)
+	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), filter, r.URL.Query().Get("cursor"), limit)
 	if errors.Is(err, store.ErrBadCursor) {
 		writeError(w, http.StatusBadRequest, "cursor is invalid")
 		return
