@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -134,10 +135,17 @@ type Page struct {
 	Next  string
 }
 
-// ListScans returns userID's scans newest first. It uses keyset
-// pagination on (created_at, id), so pages stay stable while new scans
-// are inserted and deep pages cost the same as the first.
-func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, cursor string, limit int) (Page, error) {
+// ScanFilter narrows ListScans. A nil or empty field matches every
+// value; several values in one field match any of them.
+type ScanFilter struct {
+	Kinds    []Kind
+	Statuses []Status
+}
+
+// ListScans returns userID's scans that match f, newest first. It uses
+// keyset pagination on (created_at, id), so pages stay stable while new
+// scans are inserted and deep pages cost the same as the first.
+func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, f ScanFilter, cursor string, limit int) (Page, error) {
 	after, err := decodeCursor(cursor)
 	if err != nil {
 		return Page{}, err
@@ -146,8 +154,16 @@ func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, cursor string, 
 	args := []any{userID, limit + 1}
 	query := `SELECT ` + scanColumns + ` FROM scans WHERE user_id = $1`
 	if after != nil {
-		query += ` AND (created_at, id) < ($3, $4)`
 		args = append(args, after.CreatedAt, after.ID)
+		query += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, len(args)-1, len(args))
+	}
+	if len(f.Kinds) > 0 {
+		args = append(args, f.Kinds)
+		query += fmt.Sprintf(` AND kind = ANY($%d)`, len(args))
+	}
+	if len(f.Statuses) > 0 {
+		args = append(args, f.Statuses)
+		query += fmt.Sprintf(` AND status = ANY($%d)`, len(args))
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT $2`
 

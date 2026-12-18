@@ -187,7 +187,7 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	ctx := r.Context()
-	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), r.URL.Query().Get("cursor"), limit)
+	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), store.ScanFilter{}, r.URL.Query().Get("cursor"), limit)
 	if errors.Is(err, store.ErrBadCursor) {
 		writeError(w, http.StatusBadRequest, "cursor is invalid")
 		return

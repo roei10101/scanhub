@@ -74,7 +74,7 @@ func TestListScansPaginates(t *testing.T) {
 		if pages > 5 {
 			t.Fatal("pagination does not terminate")
 		}
-		page, err := s.ListScans(ctx, u.ID, cursor, 2)
+		page, err := s.ListScans(ctx, u.ID, store.ScanFilter{}, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,6 +94,82 @@ func TestListScansPaginates(t *testing.T) {
 		if seen[i] != ids[len(ids)-1-i] {
 			t.Errorf("position %d: got %s, want %s", i, seen[i], ids[len(ids)-1-i])
 		}
+	}
+}
+
+func TestListScansFilters(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+
+	create := func(kind store.Kind) store.Scan {
+		t.Helper()
+		sc, err := s.CreateScan(ctx, u.ID, kind, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sc
+	}
+	queuedTS := create(store.KindToolsentry)
+	failedTS := create(store.KindToolsentry)
+	if _, err := s.ClaimScan(ctx, failedTS.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailScan(ctx, failedTS.ID, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	queuedIE := create(store.KindInjecteval)
+	canceledIE := create(store.KindInjecteval)
+	if _, err := s.CancelScan(ctx, u.ID, canceledIE.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		filter store.ScanFilter
+		want   []store.Scan // newest first
+	}{
+		{"none", store.ScanFilter{}, []store.Scan{canceledIE, queuedIE, failedTS, queuedTS}},
+		{"kind", store.ScanFilter{Kinds: []store.Kind{store.KindToolsentry}}, []store.Scan{failedTS, queuedTS}},
+		{"status", store.ScanFilter{Statuses: []store.Status{store.StatusQueued}}, []store.Scan{queuedIE, queuedTS}},
+		{"any of several statuses", store.ScanFilter{
+			Statuses: []store.Status{store.StatusFailed, store.StatusCanceled},
+		}, []store.Scan{canceledIE, failedTS}},
+		{"kind and status", store.ScanFilter{
+			Kinds:    []store.Kind{store.KindInjecteval},
+			Statuses: []store.Status{store.StatusQueued},
+		}, []store.Scan{queuedIE}},
+		{"no match", store.ScanFilter{Statuses: []store.Status{store.StatusSucceeded}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := s.ListScans(ctx, u.ID, tt.filter, "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Scans) != len(tt.want) {
+				t.Fatalf("got %d scans, want %d", len(page.Scans), len(tt.want))
+			}
+			for i, sc := range page.Scans {
+				if sc.ID != tt.want[i].ID {
+					t.Errorf("position %d: got %s, want %s", i, sc.ID, tt.want[i].ID)
+				}
+			}
+		})
+	}
+
+	// The cursor still works under a filter: page through one at a time.
+	f := store.ScanFilter{Kinds: []store.Kind{store.KindInjecteval}}
+	first, err := s.ListScans(ctx, u.ID, f, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.ListScans(ctx, u.ID, f, first.Next, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Scans) != 1 || second.Scans[0].ID != queuedIE.ID || second.Next != "" {
+		t.Errorf("second filtered page: %+v", second)
 	}
 }
 
