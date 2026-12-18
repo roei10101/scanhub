@@ -50,6 +50,46 @@ func TestCreateAndGetScan(t *testing.T) {
 	}
 }
 
+func TestScanCallbackURL(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "hooks@example.com")
+	const hook = "https://hooks.example.com/scanhub"
+
+	plain, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.CallbackURL != "" {
+		t.Errorf("scan without callback: CallbackURL = %q", plain.CallbackURL)
+	}
+
+	withHook, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`), CallbackURL: hook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The worker reads the URL from the claimed row.
+	claimed, err := s.ClaimScan(ctx, withHook.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.CallbackURL != hook {
+		t.Errorf("claimed CallbackURL = %q, want %q", claimed.CallbackURL, hook)
+	}
+
+	idem, _, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`), CallbackURL: hook}, "k", []byte("h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, created, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`), CallbackURL: hook}, "k", []byte("h"))
+	if err != nil || created {
+		t.Fatalf("replay: created=%v err=%v", created, err)
+	}
+	if idem.CallbackURL != hook || replay.CallbackURL != hook {
+		t.Errorf("idempotent CallbackURL = %q / %q", idem.CallbackURL, replay.CallbackURL)
+	}
+}
+
 func TestListScansPaginates(t *testing.T) {
 	s := store.New(testdb.New(t))
 	ctx := context.Background()

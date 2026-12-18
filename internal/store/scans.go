@@ -57,15 +57,17 @@ type Scan struct {
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+	// CallbackURL is empty when the client asked for no notification.
+	CallbackURL string
 }
 
 const scanColumns = `id, user_id, kind, status, input, result, coalesce(error, ''),
-	attempts, created_at, started_at, finished_at`
+	attempts, created_at, started_at, finished_at, coalesce(callback_url, '')`
 
 func scanRow(row pgx.Row) (Scan, error) {
 	var s Scan
 	err := row.Scan(&s.ID, &s.UserID, &s.Kind, &s.Status, &s.Input, &s.Result, &s.Error,
-		&s.Attempts, &s.CreatedAt, &s.StartedAt, &s.FinishedAt)
+		&s.Attempts, &s.CreatedAt, &s.StartedAt, &s.FinishedAt, &s.CallbackURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Scan{}, ErrNotFound
 	}
@@ -76,13 +78,16 @@ func scanRow(row pgx.Row) (Scan, error) {
 type NewScan struct {
 	Kind  Kind
 	Input json.RawMessage
+	// CallbackURL is notified when the scan finishes. Empty means none.
+	CallbackURL string
 }
 
 // CreateScan stores a new queued scan.
 func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, n NewScan) (Scan, error) {
 	return scanRow(s.pool.QueryRow(ctx,
-		`INSERT INTO scans (user_id, kind, input) VALUES ($1, $2, $3) RETURNING `+scanColumns,
-		userID, n.Kind, n.Input))
+		`INSERT INTO scans (user_id, kind, input, callback_url)
+		 VALUES ($1, $2, $3, nullif($4, '')) RETURNING `+scanColumns,
+		userID, n.Kind, n.Input, n.CallbackURL))
 }
 
 // CreateScanIdempotent stores a new queued scan under an idempotency key,
@@ -95,11 +100,11 @@ func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, n Ne
 	// the insert and the lookup, and then the insert succeeds next time.
 	for range 2 {
 		scan, err = scanRow(s.pool.QueryRow(ctx,
-			`INSERT INTO scans (user_id, kind, input, idempotency_key, request_hash)
-			 VALUES ($1, $2, $3, $4, $5)
+			`INSERT INTO scans (user_id, kind, input, callback_url, idempotency_key, request_hash)
+			 VALUES ($1, $2, $3, nullif($4, ''), $5, $6)
 			 ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 			 RETURNING `+scanColumns,
-			userID, n.Kind, n.Input, key, requestHash))
+			userID, n.Kind, n.Input, n.CallbackURL, key, requestHash))
 		if err == nil {
 			return scan, true, nil
 		}
@@ -113,7 +118,7 @@ func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, n Ne
 			`SELECT `+scanColumns+`, request_hash FROM scans
 			 WHERE user_id = $1 AND idempotency_key = $2`, userID, key).
 			Scan(&scan.ID, &scan.UserID, &scan.Kind, &scan.Status, &scan.Input, &scan.Result, &scan.Error,
-				&scan.Attempts, &scan.CreatedAt, &scan.StartedAt, &scan.FinishedAt, &stored)
+				&scan.Attempts, &scan.CreatedAt, &scan.StartedAt, &scan.FinishedAt, &scan.CallbackURL, &stored)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
