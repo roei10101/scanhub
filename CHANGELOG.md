@@ -6,19 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-12-18
 
-- Rotating refresh tokens: login also returns one, `POST /v1/auth/refresh`
-  trades it for new tokens and `POST /v1/auth/logout` revokes the login.
-  Reusing a rotated token revokes every token from that login. Lifetime
-  set with `SCANHUB_REFRESH_TTL` (default 30 days, `0` to turn off) (#9).
-- `Idempotency-Key` header on `POST /v1/scans`: a retry with the same key
-  returns the original scan (`200`, `Idempotent-Replayed: true`) instead
-  of queueing another, and a key reused with a different request is a
-  `422`. Migration `0004` adds the key to the scans table.
-- `kind` and `status` filters on `GET /v1/scans`, each taking one or more
-  values (`?status=failed,canceled`). They combine with cursor
-  pagination; an unknown value is a `400`.
+First release.
+
+### Added
 
 - HTTP API: registration, login with JWT bearer tokens, submitting, listing
   (cursor pagination), fetching and canceling scans.
@@ -47,10 +39,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Multi-stage Dockerfile (distroless API image, worker image with scanners)
   and a Docker Compose stack.
 - CI: golangci-lint, Redocly lint, tests against Postgres and Redis, image builds.
+- Rotating refresh tokens: login also returns one, `POST /v1/auth/refresh`
+  trades it for new tokens and `POST /v1/auth/logout` revokes the login.
+  Reusing a rotated token revokes every token from that login. Lifetime
+  set with `SCANHUB_REFRESH_TTL` (default 30 days, `0` to turn off), and
+  access tokens default to 15 minutes since refreshing is cheap (#9).
+- `Idempotency-Key` header on `POST /v1/scans`: a retry with the same key
+  returns the original scan (`200`, `Idempotent-Replayed: true`) instead
+  of queueing another, and a key reused with a different request is a
+  `422`. Migration `0004` adds the key to the scans table.
+- `kind` and `status` filters on `GET /v1/scans`, each taking one or more
+  values (`?status=failed,canceled`). They combine with cursor
+  pagination; an unknown value is a `400`.
 
-### Changed
-
-- Access tokens now default to 15 minutes instead of an hour
-  (`SCANHUB_TOKEN_TTL`), since refresh tokens make short lifetimes cheap.
-
-[Unreleased]: https://github.com/roei10101/scanhub/commits/main
+[Unreleased]: https://github.com/roei10101/scanhub/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/roei10101/scanhub/releases/tag/v0.1.0
