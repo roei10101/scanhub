@@ -132,3 +132,42 @@ func TestLoadRefreshTTLZeroTurnsRefreshTokensOff(t *testing.T) {
 		t.Errorf("RefreshTTL = %s, want 0", cfg.RefreshTTL)
 	}
 }
+
+func TestLoadCallbackSettings(t *testing.T) {
+	base := map[string]string{
+		"SCANHUB_DATABASE_URL": "postgres://localhost/scanhub",
+		"SCANHUB_JWT_SECRET":   strings.Repeat("x", 32),
+	}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	cfg, err := load(env(base))
+	if err != nil || len(cfg.CallbackSecret) != 0 || cfg.CallbackAllowPrivate {
+		t.Errorf("callbacks should default to off: %+v, %v", cfg, err)
+	}
+
+	cfg, err = load(env(with(map[string]string{
+		"SCANHUB_CALLBACK_SECRET":        strings.Repeat("s", 32),
+		"SCANHUB_CALLBACK_ALLOW_PRIVATE": "true",
+	})))
+	if err != nil || string(cfg.CallbackSecret) != strings.Repeat("s", 32) || !cfg.CallbackAllowPrivate {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+
+	for key, val := range map[string]string{
+		"SCANHUB_CALLBACK_SECRET":        "too short",
+		"SCANHUB_CALLBACK_ALLOW_PRIVATE": "sometimes",
+	} {
+		if _, err := load(env(with(map[string]string{key: val}))); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%q: got %v, want an error naming it", key, val, err)
+		}
+	}
+}

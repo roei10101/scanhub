@@ -13,6 +13,7 @@ import (
 	"github.com/roei10101/scanhub/internal/queue"
 	"github.com/roei10101/scanhub/internal/scanner"
 	"github.com/roei10101/scanhub/internal/store"
+	"github.com/roei10101/scanhub/internal/webhook"
 	"github.com/roei10101/scanhub/internal/worker"
 )
 
@@ -55,6 +56,12 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Retry:       worker.Backoff{Base: cfg.RetryBaseDelay, Max: cfg.RetryMaxDelay},
 		Metrics:     m,
 		Log:         log,
+	}
+	if len(cfg.CallbackSecret) > 0 {
+		w.Notifier = &webhook.Sender{
+			Secret: cfg.CallbackSecret,
+			Client: webhook.NewClient(cfg.CallbackAllowPrivate),
+		}
 	}
 
 	// Subscribe before taking jobs so no cancel for a job this worker

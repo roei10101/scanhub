@@ -54,6 +54,12 @@ type Config struct {
 	// ClientIPHeader names a header set by a trusted reverse proxy that
 	// carries the caller's address. Empty means use the TCP peer address.
 	ClientIPHeader string
+	// CallbackSecret signs scan callbacks. Empty turns callbacks off,
+	// and the API then rejects scans that ask for one.
+	CallbackSecret []byte
+	// CallbackAllowPrivate lets callbacks use http and reach loopback
+	// and private addresses. For local development only.
+	CallbackAllowPrivate bool
 }
 
 const minSecretLen = 32
@@ -103,6 +109,18 @@ func load(getenv func(string) string) (Config, error) {
 		return n
 	}
 
+	boolean := func(key string) bool {
+		v := getenv(key)
+		if v == "" {
+			return false
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: want true or false, got %q", key, v))
+		}
+		return b
+	}
+
 	rate := func(key string, def ratelimit.Rule) ratelimit.Rule {
 		v := getenv(key)
 		if v == "" {
@@ -134,6 +152,9 @@ func load(getenv func(string) string) (Config, error) {
 		AuthRate:          rate("SCANHUB_RATE_AUTH", ratelimit.Rule{Limit: 10, Window: time.Minute}),
 		ScanRate:          rate("SCANHUB_RATE_SCANS", ratelimit.Rule{Limit: 60, Window: time.Hour}),
 		ClientIPHeader:    getenv("SCANHUB_CLIENT_IP_HEADER"),
+		CallbackSecret:    []byte(getenv("SCANHUB_CALLBACK_SECRET")),
+
+		CallbackAllowPrivate: boolean("SCANHUB_CALLBACK_ALLOW_PRIVATE"),
 	}
 	if v := getenv("SCANHUB_RETENTION"); v != "" && v != "0" {
 		cfg.Retention = dur("SCANHUB_RETENTION", 0)
@@ -143,6 +164,9 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	if len(cfg.JWTSecret) < minSecretLen {
 		errs = append(errs, fmt.Errorf("SCANHUB_JWT_SECRET must be at least %d bytes", minSecretLen))
+	}
+	if n := len(cfg.CallbackSecret); n > 0 && n < minSecretLen {
+		errs = append(errs, fmt.Errorf("SCANHUB_CALLBACK_SECRET must be at least %d bytes", minSecretLen))
 	}
 	if cfg.MetricsAddr != "" && cfg.MetricsAddr == cfg.HTTPAddr {
 		// Sharing the port would publish the metrics on the API.

@@ -51,6 +51,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		ClientIPHeader: cfg.ClientIPHeader,
 		Metrics:        m,
 		Log:            log,
+		Callbacks: api.CallbackPolicy{
+			Enabled:      len(cfg.CallbackSecret) > 0,
+			AllowPrivate: cfg.CallbackAllowPrivate,
+		},
 		Ready: func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {
 				return err
