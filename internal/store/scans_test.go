@@ -29,7 +29,7 @@ func TestCreateAndGetScan(t *testing.T) {
 	other := newUser(t, s, "other@example.com")
 
 	input := json.RawMessage(`{"tools": []}`)
-	created, err := s.CreateScan(ctx, owner.ID, store.KindToolsentry, input)
+	created, err := s.CreateScan(ctx, owner.ID, store.NewScan{Kind: store.KindToolsentry, Input: input})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,13 +58,13 @@ func TestListScansPaginates(t *testing.T) {
 
 	var ids []string
 	for range 5 {
-		sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+		sc, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, sc.ID.String())
 	}
-	if _, err := s.CreateScan(ctx, other.ID, store.KindToolsentry, json.RawMessage(`[]`)); err != nil {
+	if _, err := s.CreateScan(ctx, other.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -104,7 +104,7 @@ func TestListScansFilters(t *testing.T) {
 
 	create := func(kind store.Kind) store.Scan {
 		t.Helper()
-		sc, err := s.CreateScan(ctx, u.ID, kind, json.RawMessage(`{}`))
+		sc, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: kind, Input: json.RawMessage(`{}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestScanLifecycle(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, s, "dana@example.com")
 
-	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	sc, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestCancelScan(t *testing.T) {
 	u := newUser(t, s, "dana@example.com")
 	other := newUser(t, s, "other@example.com")
 
-	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	sc, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestCancelRunningScan(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, s, "dana@example.com")
 
-	sc, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	sc, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestCancelRunningScan(t *testing.T) {
 		t.Errorf("requeue after cancel: got %v, want ErrConflict", err)
 	}
 
-	done, err := s.CreateScan(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`))
+	done, err := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,18 +292,18 @@ func TestPurgeFinished(t *testing.T) {
 	u := newUser(t, s, "purge@example.com")
 	input := json.RawMessage(`{}`)
 
-	done, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+	done, _ := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input})
 	if _, err := s.ClaimScan(ctx, done.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CompleteScan(ctx, done.ID, json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	canceled, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+	canceled, _ := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input})
 	if _, err := s.CancelScan(ctx, u.ID, canceled.ID); err != nil {
 		t.Fatal(err)
 	}
-	queued, _ := s.CreateScan(ctx, u.ID, store.KindToolsentry, input)
+	queued, _ := s.CreateScan(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input})
 
 	// A cutoff in the past keeps everything.
 	if n, err := s.PurgeFinished(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
@@ -332,21 +332,21 @@ func TestCreateScanIdempotent(t *testing.T) {
 	input := json.RawMessage(`{"tools": []}`)
 	hash := []byte("hash-a")
 
-	first, created, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", hash)
+	first, created, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input}, "key-1", hash)
 	if err != nil || !created {
 		t.Fatalf("first: created=%v err=%v", created, err)
 	}
-	again, created, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", hash)
+	again, created, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input}, "key-1", hash)
 	if err != nil || created || again.ID != first.ID {
 		t.Fatalf("replay: id=%v created=%v err=%v, want %v", again.ID, created, err, first.ID)
 	}
 
-	if _, _, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, input, "key-1", []byte("hash-b")); !errors.Is(err, store.ErrIdempotencyMismatch) {
+	if _, _, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: input}, "key-1", []byte("hash-b")); !errors.Is(err, store.ErrIdempotencyMismatch) {
 		t.Errorf("different request: err = %v, want ErrIdempotencyMismatch", err)
 	}
 
 	// Keys are per user.
-	theirs, created, err := s.CreateScanIdempotent(ctx, other.ID, store.KindToolsentry, input, "key-1", hash)
+	theirs, created, err := s.CreateScanIdempotent(ctx, other.ID, store.NewScan{Kind: store.KindToolsentry, Input: input}, "key-1", hash)
 	if err != nil || !created || theirs.ID == first.ID {
 		t.Errorf("other user: id=%v created=%v err=%v", theirs.ID, created, err)
 	}
@@ -366,7 +366,7 @@ func TestCreateScanIdempotentConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sc, ok, err := s.CreateScanIdempotent(ctx, u.ID, store.KindToolsentry, json.RawMessage(`[]`), "same", []byte("h"))
+			sc, ok, err := s.CreateScanIdempotent(ctx, u.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)}, "same", []byte("h"))
 			if err != nil {
 				errs <- err
 				return

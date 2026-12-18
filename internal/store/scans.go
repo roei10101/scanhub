@@ -72,11 +72,17 @@ func scanRow(row pgx.Row) (Scan, error) {
 	return s, err
 }
 
+// NewScan is what a client submits to start a scan.
+type NewScan struct {
+	Kind  Kind
+	Input json.RawMessage
+}
+
 // CreateScan stores a new queued scan.
-func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, kind Kind, input json.RawMessage) (Scan, error) {
+func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, n NewScan) (Scan, error) {
 	return scanRow(s.pool.QueryRow(ctx,
 		`INSERT INTO scans (user_id, kind, input) VALUES ($1, $2, $3) RETURNING `+scanColumns,
-		userID, kind, input))
+		userID, n.Kind, n.Input))
 }
 
 // CreateScanIdempotent stores a new queued scan under an idempotency key,
@@ -84,7 +90,7 @@ func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, kind Kind, inp
 // which happened. Reusing a key with a different requestHash returns
 // ErrIdempotencyMismatch. The insert is atomic, so two concurrent requests
 // with the same key get the same scan.
-func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, kind Kind, input json.RawMessage, key string, requestHash []byte) (scan Scan, created bool, err error) {
+func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, n NewScan, key string, requestHash []byte) (scan Scan, created bool, err error) {
 	// Two rounds at most: the scan a key points to can be purged between
 	// the insert and the lookup, and then the insert succeeds next time.
 	for range 2 {
@@ -93,7 +99,7 @@ func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, kind
 			 VALUES ($1, $2, $3, $4, $5)
 			 ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 			 RETURNING `+scanColumns,
-			userID, kind, input, key, requestHash))
+			userID, n.Kind, n.Input, key, requestHash))
 		if err == nil {
 			return scan, true, nil
 		}

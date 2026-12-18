@@ -85,18 +85,19 @@ func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	newScan := store.NewScan{Kind: store.Kind(req.Kind), Input: req.Input}
 	key := r.Header.Get(idempotencyHeader)
 	var scan store.Scan
 	var err error
 	if key == "" {
-		scan, err = s.Store.CreateScan(ctx, userIDFrom(ctx), store.Kind(req.Kind), req.Input)
+		scan, err = s.Store.CreateScan(ctx, userIDFrom(ctx), newScan)
 	} else {
 		if msg := checkIdempotencyKey(key); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
 		var created bool
-		scan, created, err = s.Store.CreateScanIdempotent(ctx, userIDFrom(ctx), store.Kind(req.Kind), req.Input, key, requestHash(req))
+		scan, created, err = s.Store.CreateScanIdempotent(ctx, userIDFrom(ctx), newScan, key, requestHash(req))
 		if errors.Is(err, store.ErrIdempotencyMismatch) {
 			writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request")
 			return
