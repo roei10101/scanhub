@@ -25,9 +25,18 @@ var ErrBadSignature = errors.New("webhook signature does not verify")
 // rejects old timestamps cannot be fed a recorded delivery later. The
 // version prefix leaves room to rotate the scheme without breaking
 // receivers that check v1.
-func Sign(secret []byte, t time.Time, body []byte) string {
+//
+// Each extra secret adds one more v1 signature over the same message.
+// Signing with the new and the previous secret during a rotation keeps
+// receivers working whichever of the two they have configured.
+func Sign(secret []byte, t time.Time, body []byte, extra ...[]byte) string {
 	ts := strconv.FormatInt(t.Unix(), 10)
-	return "t=" + ts + ",v1=" + hex.EncodeToString(mac(secret, ts, body))
+	var b strings.Builder
+	b.WriteString("t=" + ts)
+	for _, s := range append([][]byte{secret}, extra...) {
+		b.WriteString(",v1=" + hex.EncodeToString(mac(s, ts, body)))
+	}
+	return b.String()
 }
 
 // Verify checks a SignatureHeader value against body. Signatures older

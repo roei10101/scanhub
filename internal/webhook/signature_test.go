@@ -56,8 +56,16 @@ func TestVerifyAcceptsAnyMatchingV1(t *testing.T) {
 	oldSecret, newSecret := []byte("old secret, at least 32 bytes long"), []byte("new secret, at least 32 bytes long")
 	body := []byte(`{}`)
 	now := time.Now()
-	header := Sign(oldSecret, now, body) + "," + strings.SplitN(Sign(newSecret, now, body), ",", 2)[1]
-	if err := Verify(newSecret, header, body, now, time.Minute); err != nil {
-		t.Fatalf("Verify: %v", err)
+	header := Sign(newSecret, now, body, oldSecret)
+	if n := strings.Count(header, ",v1="); n != 2 {
+		t.Fatalf("header %q has %d signatures, want 2", header, n)
+	}
+	for _, secret := range [][]byte{oldSecret, newSecret} {
+		if err := Verify(secret, header, body, now, time.Minute); err != nil {
+			t.Fatalf("Verify: %v", err)
+		}
+	}
+	if err := Verify([]byte("unrelated secret, 32 bytes or more"), header, body, now, time.Minute); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("Verify with an unrelated secret = %v, want ErrBadSignature", err)
 	}
 }

@@ -46,6 +46,10 @@ func NewEvent(typ string, data any) Event {
 type Sender struct {
 	// Secret signs every delivery; see Sign.
 	Secret []byte
+	// PreviousSecret, when set, adds a second signature so receivers
+	// still configured with the old secret keep verifying while a
+	// rotation rolls out.
+	PreviousSecret []byte
 	// Client sends the requests. Nil means NewClient(false).
 	Client *http.Client
 	// Attempts is how many times one event is tried. Zero means 3.
@@ -102,7 +106,11 @@ func (s *Sender) attempt(ctx context.Context, url string, ev Event, body []byte)
 	req.Header.Set(EventHeader, ev.Type)
 	req.Header.Set(DeliveryHeader, ev.ID)
 	// Signed per attempt so a retry carries a fresh timestamp.
-	req.Header.Set(SignatureHeader, Sign(s.Secret, time.Now(), body))
+	var extra [][]byte
+	if len(s.PreviousSecret) > 0 {
+		extra = append(extra, s.PreviousSecret)
+	}
+	req.Header.Set(SignatureHeader, Sign(s.Secret, time.Now(), body, extra...))
 
 	client := s.Client
 	if client == nil {

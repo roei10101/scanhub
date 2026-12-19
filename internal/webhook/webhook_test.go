@@ -57,6 +57,29 @@ func TestSendDeliversSignedEvent(t *testing.T) {
 	}
 }
 
+func TestSendSignsWithPreviousSecretDuringRotation(t *testing.T) {
+	previous := []byte("previous secret, 32 bytes or more")
+	var header string
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get(SignatureHeader)
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	s := testSender()
+	s.PreviousSecret = previous
+	if err := s.Send(context.Background(), srv.URL, NewEvent("scan.finished", nil)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	for _, secret := range [][]byte{testSecret, previous} {
+		if err := Verify(secret, header, body, time.Now(), time.Minute); err != nil {
+			t.Errorf("Verify(%q): %v", secret, err)
+		}
+	}
+}
+
 func TestSendRetriesTransientFailures(t *testing.T) {
 	var calls atomic.Int32
 	deliveries := map[string]bool{}
