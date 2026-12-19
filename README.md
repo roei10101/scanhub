@@ -167,7 +167,11 @@ Scanhub-Signature: t=1797600000,v1=5b1f...e9
 The body has no result; fetch it with `GET /v1/scans/{id}`. The signature
 is the HMAC-SHA256 of `<t>.<raw body>` with `SCANHUB_CALLBACK_SECRET`.
 Check it and the timestamp, then compare in constant time, before trusting
-a delivery. A delivery is tried up to three times with backoff when it
+a delivery. To rotate the secret without dropped deliveries, set the new
+one as `SCANHUB_CALLBACK_SECRET` and the old one as
+`SCANHUB_CALLBACK_SECRET_PREVIOUS`: every delivery then carries a `v1` for
+each, so receivers can switch at their own pace. Unset the previous secret
+once they have. A delivery is tried up to three times with backoff when it
 times out or gets `408`, `429` or `5xx`, always under the same delivery ID.
 Canceled scans send nothing.
 
@@ -198,6 +202,7 @@ All settings are environment variables.
 | `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
 | `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
 | `SCANHUB_CALLBACK_SECRET` | off | Signs scan callbacks; at least 32 bytes. Unset, `callback_url` is rejected |
+| `SCANHUB_CALLBACK_SECRET_PREVIOUS` | off | Old callback secret kept as a second signature during a rotation |
 | `SCANHUB_CALLBACK_ALLOW_PRIVATE` | `false` | Allow `http` and private hosts for callbacks; local development only |
 | `SCANHUB_TOOLSENTRY_BIN` | `toolsentry` | Scanner executables |
 | `SCANHUB_INJECTEVAL_BIN` | `injecteval` | |
@@ -406,9 +411,9 @@ internal/e2e        API + queue + worker + database together
   valid for up to `SCANHUB_TOKEN_TTL`.
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
-- Callbacks are signed with one server-wide secret; there are no per-user
-  secrets or rotation yet, and a delivery still retrying when its worker
-  stops is lost.
+- Callbacks are signed with one server-wide secret (plus the previous one
+  during a rotation); there are no per-user secrets, and a delivery still
+  retrying when its worker stops is lost.
 
 ## License
 

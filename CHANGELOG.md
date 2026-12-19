@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `SCANHUB_CALLBACK_SECRET_PREVIOUS`: while set, callbacks carry a second
+  `v1` signature made with the old secret, so the callback secret can be
+  rotated without failed verifications.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

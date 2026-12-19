@@ -340,7 +340,9 @@ webhooks:
         Verify `Scanhub-Signature` before acting on a delivery. It reads
         `t=<unix seconds>,v1=<hex>`, where the hex is the HMAC-SHA256 of
         `<unix seconds>.<raw body>` keyed with the server's callback secret.
-        Reject timestamps more than a few minutes old.
+        During a secret rotation the header carries one `v1` per secret;
+        accept the delivery if any of them matches. Reject timestamps more
+        than a few minutes old.
 
         Answer with any 2xx. Timeouts, 408, 429 and 5xx are retried a few
         times with backoff; other statuses and redirects are not. A retry
