@@ -59,8 +59,9 @@ func work(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	if len(cfg.CallbackSecret) > 0 {
 		w.Notifier = &webhook.Sender{
-			Secret: cfg.CallbackSecret,
-			Client: webhook.NewClient(cfg.CallbackAllowPrivate),
+			Secret:         cfg.CallbackSecret,
+			PreviousSecret: cfg.CallbackSecretPrevious,
+			Client:         webhook.NewClient(cfg.CallbackAllowPrivate),
 		}
 	}
 

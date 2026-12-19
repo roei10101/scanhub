@@ -57,6 +57,9 @@ type Config struct {
 	// CallbackSecret signs scan callbacks. Empty turns callbacks off,
 	// and the API then rejects scans that ask for one.
 	CallbackSecret []byte
+	// CallbackSecretPrevious, while a rotation rolls out, adds a second
+	// signature with the old secret to every callback.
+	CallbackSecretPrevious []byte
 	// CallbackAllowPrivate lets callbacks use http and reach loopback
 	// and private addresses. For local development only.
 	CallbackAllowPrivate bool
@@ -154,7 +157,8 @@ func load(getenv func(string) string) (Config, error) {
 		ClientIPHeader:    getenv("SCANHUB_CLIENT_IP_HEADER"),
 		CallbackSecret:    []byte(getenv("SCANHUB_CALLBACK_SECRET")),
 
-		CallbackAllowPrivate: boolean("SCANHUB_CALLBACK_ALLOW_PRIVATE"),
+		CallbackSecretPrevious: []byte(getenv("SCANHUB_CALLBACK_SECRET_PREVIOUS")),
+		CallbackAllowPrivate:   boolean("SCANHUB_CALLBACK_ALLOW_PRIVATE"),
 	}
 	if v := getenv("SCANHUB_RETENTION"); v != "" && v != "0" {
 		cfg.Retention = dur("SCANHUB_RETENTION", 0)
@@ -167,6 +171,16 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	if n := len(cfg.CallbackSecret); n > 0 && n < minSecretLen {
 		errs = append(errs, fmt.Errorf("SCANHUB_CALLBACK_SECRET must be at least %d bytes", minSecretLen))
+	}
+	if prev := cfg.CallbackSecretPrevious; len(prev) > 0 {
+		switch {
+		case len(cfg.CallbackSecret) == 0:
+			errs = append(errs, errors.New("SCANHUB_CALLBACK_SECRET_PREVIOUS needs SCANHUB_CALLBACK_SECRET"))
+		case len(prev) < minSecretLen:
+			errs = append(errs, fmt.Errorf("SCANHUB_CALLBACK_SECRET_PREVIOUS must be at least %d bytes", minSecretLen))
+		case string(prev) == string(cfg.CallbackSecret):
+			errs = append(errs, errors.New("SCANHUB_CALLBACK_SECRET_PREVIOUS must differ from SCANHUB_CALLBACK_SECRET"))
+		}
 	}
 	if cfg.MetricsAddr != "" && cfg.MetricsAddr == cfg.HTTPAddr {
 		// Sharing the port would publish the metrics on the API.

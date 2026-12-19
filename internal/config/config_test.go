@@ -162,6 +162,30 @@ func TestLoadCallbackSettings(t *testing.T) {
 		t.Errorf("got %+v, %v", cfg, err)
 	}
 
+	cfg, err = load(env(with(map[string]string{
+		"SCANHUB_CALLBACK_SECRET":          strings.Repeat("n", 32),
+		"SCANHUB_CALLBACK_SECRET_PREVIOUS": strings.Repeat("o", 32),
+	})))
+	if err != nil || string(cfg.CallbackSecretPrevious) != strings.Repeat("o", 32) {
+		t.Errorf("previous secret: got %+v, %v", cfg, err)
+	}
+
+	for name, extra := range map[string]map[string]string{
+		"without a current secret": {"SCANHUB_CALLBACK_SECRET_PREVIOUS": strings.Repeat("o", 32)},
+		"too short": {
+			"SCANHUB_CALLBACK_SECRET":          strings.Repeat("n", 32),
+			"SCANHUB_CALLBACK_SECRET_PREVIOUS": "short",
+		},
+		"same as current": {
+			"SCANHUB_CALLBACK_SECRET":          strings.Repeat("n", 32),
+			"SCANHUB_CALLBACK_SECRET_PREVIOUS": strings.Repeat("n", 32),
+		},
+	} {
+		if _, err := load(env(with(extra))); err == nil || !strings.Contains(err.Error(), "SCANHUB_CALLBACK_SECRET_PREVIOUS") {
+			t.Errorf("previous secret %s: got %v, want an error naming it", name, err)
+		}
+	}
+
 	for key, val := range map[string]string{
 		"SCANHUB_CALLBACK_SECRET":        "too short",
 		"SCANHUB_CALLBACK_ALLOW_PRIVATE": "sometimes",
