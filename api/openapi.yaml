@@ -281,6 +281,24 @@ paths:
               schema: { $ref: "#/components/schemas/Scan" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [scans]
+      summary: Delete a finished scan
+      description: |
+        Removes the scan with its input and result for good. A queued or
+        running scan has to be canceled first. The scan's `Idempotency-Key`
+        can be used again afterwards.
+      operationId: deleteScan
+      responses:
+        "204":
+          description: The scan is gone.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The scan is still queued or running.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /v1/scans/{id}/cancel:
     parameters:

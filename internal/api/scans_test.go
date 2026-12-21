@@ -280,3 +280,31 @@ func TestCallbackURLIsPartOfIdempotentRequest(t *testing.T) {
 		t.Errorf("same key, other callback: %d, want 422", c)
 	}
 }
+
+func TestDeleteScan(t *testing.T) {
+	ts := newTestServer(t)
+	dana := ts.signup("dana@example.com")
+	eve := ts.signup("eve@example.com")
+	var sc scanResponse
+	ts.do("POST", "/v1/scans", dana, toolsentryScan, &sc)
+	path := "/v1/scans/" + sc.ID.String()
+
+	steps := []struct {
+		name, method, path, token string
+		want                      int
+	}{
+		{"no token", "DELETE", path, "", http.StatusUnauthorized},
+		{"still queued", "DELETE", path, dana, http.StatusConflict},
+		{"cancel", "POST", path + "/cancel", dana, http.StatusOK},
+		{"another user", "DELETE", path, eve, http.StatusNotFound},
+		{"owner", "DELETE", path, dana, http.StatusNoContent},
+		{"read it back", "GET", path, dana, http.StatusNotFound},
+		{"delete it twice", "DELETE", path, dana, http.StatusNotFound},
+		{"malformed id", "DELETE", "/v1/scans/not-a-uuid", dana, http.StatusNotFound},
+	}
+	for _, st := range steps {
+		if c := ts.do(st.method, st.path, st.token, nil, nil); c != st.want {
+			t.Errorf("%s: status %d, want %d", st.name, c, st.want)
+		}
+	}
+}

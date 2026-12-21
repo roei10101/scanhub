@@ -287,6 +287,25 @@ func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toScanResponse(scan))
 }
 
+func (s *Server) deleteScan(w http.ResponseWriter, r *http.Request) {
+	id, ok := scanID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	err := s.Store.DeleteScan(ctx, userIDFrom(ctx), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "scan not found")
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "scan has not finished, cancel it first")
+	case err != nil:
+		s.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
 	id, ok := scanID(w, r)
 	if !ok {
