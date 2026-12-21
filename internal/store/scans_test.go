@@ -431,3 +431,43 @@ func TestCreateScanIdempotentConcurrent(t *testing.T) {
 		t.Fatalf("%d distinct scans, %d created; want 1 and 1", len(seen), created.Load())
 	}
 }
+
+func TestDeleteScan(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	owner := newUser(t, s, "owner@example.com")
+	other := newUser(t, s, "other@example.com")
+	n := store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)}
+
+	sc, _, err := s.CreateScanIdempotent(ctx, owner.ID, n, "key-1", []byte("hash"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteScan(ctx, owner.ID, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("delete queued: got %v, want ErrConflict", err)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteScan(ctx, owner.ID, sc.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("delete running: got %v, want ErrConflict", err)
+	}
+	if err := s.CompleteScan(ctx, sc.ID, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteScan(ctx, other.ID, sc.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("delete another user's scan: got %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteScan(ctx, owner.ID, sc.ID); err != nil {
+		t.Fatalf("delete finished: %v", err)
+	}
+	if err := s.DeleteScan(ctx, owner.ID, sc.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("second delete: got %v, want ErrNotFound", err)
+	}
+
+	again, created, err := s.CreateScanIdempotent(ctx, owner.ID, n, "key-1", []byte("hash"))
+	if err != nil || !created || again.ID == sc.ID {
+		t.Errorf("reusing the key after a delete: created %v, err %v, want a new scan", created, err)
+	}
+}

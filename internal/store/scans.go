@@ -265,6 +265,26 @@ func (s *Store) CancelScan(ctx context.Context, userID, id uuid.UUID) (Scan, err
 	return sc, err
 }
 
+// DeleteScan removes a finished scan with its input and result. It
+// returns ErrConflict while the scan is queued or running, so a job in
+// flight always has a row to report to. The scan's idempotency key goes
+// with it.
+func (s *Store) DeleteScan(ctx context.Context, userID, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM scans
+		 WHERE id = $1 AND user_id = $2 AND status IN ('succeeded', 'failed', 'canceled')`, id, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := s.GetScan(ctx, userID, id); err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
 // missingOrConflict tells apart "no such scan" from "wrong state" after
 // a conditional update matched no rows.
 func (s *Store) missingOrConflict(ctx context.Context, id uuid.UUID) error {
