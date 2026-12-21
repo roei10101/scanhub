@@ -8,6 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `DELETE /v1/scans/{id}` removes a finished scan with its input and
+  result, without waiting for the retention purge.
 - `SCANHUB_CALLBACK_SECRET_PREVIOUS`: while set, callbacks carry a second
   `v1` signature made with the old secret, so the callback secret can be
   rotated without failed verifications.

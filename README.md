@@ -119,6 +119,7 @@ interactive reference at `/docs`.
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=&kind=&status=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
+| `DELETE` | `/v1/scans/{id}` | Delete a finished scan with its input and result |
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
 
@@ -146,6 +147,11 @@ nothing new is queued. Reusing a key with a different body is a `422`.
 Keys are per user and are stored on the scan row, so they expire with the
 retention purge. A scan that failed because the queue was down releases
 its key, and the retry starts a fresh scan.
+
+Scan inputs can hold internal tool definitions, so a scan does not have to
+wait for the retention purge: `DELETE /v1/scans/{id}` removes the row, input
+and result included. Only finished scans can be deleted; a queued or running
+one answers `409` until it is canceled.
 
 ### Callbacks
 
