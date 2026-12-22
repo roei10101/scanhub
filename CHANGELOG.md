@@ -14,6 +14,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `v1` signature made with the old secret, so the callback secret can be
   rotated without failed verifications.
 
+### Changed
+
+- The worker image pins its scanners to released versions (toolsentry
+  v0.5.0, injecteval v0.2.0) instead of whatever was newest at build time.
+  Override them with the `TOOLSENTRY_VERSION` and `INJECTEVAL_REF` build
+  arguments.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

@@ -4,6 +4,9 @@
 #   --target api     static binary on distroless, no shell, no Python
 #   --target worker  adds the toolsentry and injecteval scanners
 # The API never runs a scanner, so it does not carry their attack surface.
+#
+# The scanners are pinned to releases, so rebuilding a commit gives the same
+# scan results. CI installs the versions named here for the end-to-end tests.
 
 ARG GO_VERSION=1.26
 ARG PYTHON_VERSION=3.12
@@ -19,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     -o /out/scanhub ./cmd/scanhub
 
 FROM golang:${GO_VERSION}-alpine AS toolsentry
-ARG TOOLSENTRY_VERSION=latest
+ARG TOOLSENTRY_VERSION=v0.5.0
 RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags "-s -w" \
     github.com/roei10101/toolsentry/cmd/toolsentry@${TOOLSENTRY_VERSION}
@@ -32,7 +35,7 @@ ENTRYPOINT ["/usr/local/bin/scanhub"]
 CMD ["serve"]
 
 FROM python:${PYTHON_VERSION}-slim AS worker
-ARG INJECTEVAL_REF=main
+ARG INJECTEVAL_REF=v0.2.0
 RUN pip install --no-cache-dir \
         "injecteval @ https://github.com/roei10101/injecteval/archive/${INJECTEVAL_REF}.tar.gz" \
     && useradd --system --uid 10001 --create-home scanhub

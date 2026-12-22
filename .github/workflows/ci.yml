@@ -66,11 +66,15 @@ jobs:
           go-version-file: go.mod
 
       # With the real scanners on PATH the scanner package also runs its
-      # end-to-end tests instead of skipping them.
+      # end-to-end tests instead of skipping them. The versions come from
+      # the Dockerfile, so the tests cover what the worker image ships.
       - name: Install scanners
         run: |
-          go install github.com/roei10101/toolsentry/cmd/toolsentry@latest
-          pipx install "injecteval @ https://github.com/roei10101/injecteval/archive/main.tar.gz"
+          toolsentry=$(sed -n 's/^ARG TOOLSENTRY_VERSION=//p' Dockerfile)
+          injecteval=$(sed -n 's/^ARG INJECTEVAL_REF=//p' Dockerfile)
+          test -n "$toolsentry" && test -n "$injecteval"
+          go install "github.com/roei10101/toolsentry/cmd/toolsentry@$toolsentry"
+          pipx install "injecteval @ https://github.com/roei10101/injecteval/archive/$injecteval.tar.gz"
 
       - name: Test
         run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
