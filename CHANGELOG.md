@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `POST /v1/auth/password` changes the caller's password. It needs the
+  current one, revokes every refresh token of the account and returns
+  tokens for a new login.
+- Migration `0006_refresh_tokens_user` indexes refresh tokens by user.
 - `DELETE /v1/scans/{id}` removes a finished scan with its input and
   result, without waiting for the retention purge.
 - `SCANHUB_CALLBACK_SECRET_PREVIOUS`: while set, callbacks carry a second

@@ -116,6 +116,7 @@ interactive reference at `/docs`.
 | `POST` | `/v1/auth/login` | Get an access token and a refresh token |
 | `POST` | `/v1/auth/refresh` | Trade a refresh token for new tokens (rotating) |
 | `POST` | `/v1/auth/logout` | Revoke a refresh token and the login it belongs to |
+| `POST` | `/v1/auth/password` | Change your password and sign out every other client |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=&kind=&status=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
@@ -203,7 +204,7 @@ All settings are environment variables.
 | `SCANHUB_WORKER_CONCURRENCY` | `4` | Scans one worker runs in parallel |
 | `SCANHUB_RETRY_BASE_DELAY` | `5s` | First wait before retrying a transient failure |
 | `SCANHUB_RETRY_MAX_DELAY` | `2m` | Cap for the doubling retry wait |
-| `SCANHUB_RATE_AUTH` | `10/1m` | Register and login calls per client IP |
+| `SCANHUB_RATE_AUTH` | `10/1m` | Register, login, refresh and logout calls per client IP; password changes per user |
 | `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user |
 | `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
 | `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
@@ -313,6 +314,8 @@ from that login, because either the client or a thief has a stale copy and
 the server cannot tell which ([OAuth 2.0 Security BCP, section
 4.14](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)). Logout revokes
 the login, but an access token already handed out works until it expires.
+Changing the password revokes every login of the account in the same
+transaction that stores the new hash.
 
 **Idempotency keys on the scan row.** A separate key table would need its
 own expiry job and a second write per request. Storing the key and a
@@ -336,6 +339,8 @@ one can catch up by listing scans with `?status=succeeded,failed`.
 - Tokens: the algorithm is pinned to HS256, expiry and issuer are required.
   Refresh tokens are stored hashed, rotate on every use and revoke their
   whole login when reused.
+- Changing a password takes the current one, not just a bearer token, and
+  ends every other login. Attempts are rate limited per account.
 - Isolation between users is enforced in SQL: every read and update is
   scoped by `user_id`. Another user's scan returns `404`, not `403`.
 - Scan input is data, never code: toolsentry documents go in on stdin;
@@ -413,8 +418,9 @@ internal/e2e        API + queue + worker + database together
 
 ## Limitations and roadmap
 
-- Logout cannot cut off an access token that was already issued; it stays
-  valid for up to `SCANHUB_TOKEN_TTL`.
+- Neither logout nor a password change cuts off an access token that was
+  already issued; it stays valid for up to `SCANHUB_TOKEN_TTL`.
+- There is no email delivery, so a forgotten password cannot be reset.
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
 - Callbacks are signed with one server-wide secret (plus the previous one
