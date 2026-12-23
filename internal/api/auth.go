@@ -38,6 +38,11 @@ type tokenResponse struct {
 	RefreshExpiresAt *time.Time `json:"refresh_expires_at,omitempty"`
 }
 
+type passwordChange struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
@@ -192,6 +197,53 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// changePassword replaces the caller's password, ends every login of the
+// account and answers with tokens for a new one, so the client that made
+// the change stays signed in and a stolen refresh token does not.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req passwordChange
+	if err := decodeJSON(w, r, authBodyLimit, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if req.NewPassword == req.CurrentPassword {
+		writeError(w, http.StatusBadRequest, "new_password must differ from current_password")
+		return
+	}
+	u, err := s.Store.UserByID(r.Context(), userIDFrom(r.Context()))
+	if err == nil {
+		// The access token alone is not enough: whoever holds a leaked one
+		// could otherwise lock the owner out for good.
+		err = auth.CheckPassword(u.PasswordHash, req.CurrentPassword)
+	}
+	if err == nil {
+		var hash string
+		if hash, err = auth.HashPassword(req.NewPassword); err == nil {
+			err = s.Store.ChangePassword(r.Context(), u.ID, u.PasswordHash, hash)
+		}
+	}
+	switch {
+	case errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, "new "+err.Error())
+		return
+	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, store.ErrNotFound):
+		// Not found means the account is gone or its password was changed
+		// in the meantime; either way what was sent is no longer current.
+		// 403 and not 401: the bearer token itself was fine.
+		writeError(w, http.StatusForbidden, "current password is incorrect")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	resp, err := s.issueTokens(r.Context(), u.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // requireAuth rejects requests without a valid bearer token and puts

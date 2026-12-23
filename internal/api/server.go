@@ -77,6 +77,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/login", s.limit("login", s.AuthRate, s.clientIP, s.login))
 	mux.HandleFunc("POST /v1/auth/refresh", s.limit("refresh", s.AuthRate, s.clientIP, s.refresh))
 	mux.HandleFunc("POST /v1/auth/logout", s.limit("logout", s.AuthRate, s.clientIP, s.logout))
+	// Counted per account: guessing the current password with a stolen
+	// access token should not get easier by switching addresses.
+	mux.HandleFunc("POST /v1/auth/password", s.requireAuth(s.limit("password", s.AuthRate, s.byUser, s.changePassword)))
 	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.limit("scans", s.ScanRate, s.byUser, s.createScan)))
 	mux.HandleFunc("GET /v1/scans", s.requireAuth(s.listScans))
 	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))

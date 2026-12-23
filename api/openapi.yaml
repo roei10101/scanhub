@@ -131,6 +131,36 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change your password
+      description: |
+        Needs the current password as well as the bearer token. Every
+        refresh token of the account is revoked, which signs out all other
+        clients, and the response carries tokens for a new login. Access
+        tokens already issued stay valid until they expire.
+      operationId: changePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChange" }
+      responses:
+        "200":
+          description: Password changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The current password is wrong.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /v1/scans:
     post:
       tags: [scans]
@@ -458,6 +488,18 @@ components:
           type: string
           description: Opaque; present unless the server has refresh tokens turned off.
         refresh_expires_at: { type: string, format: date-time }
+
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, format: password }
+        new_password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 72
+          description: 10 to 72 bytes, different from the current one.
 
     RefreshRequest:
       type: object
