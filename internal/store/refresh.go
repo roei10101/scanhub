@@ -39,6 +39,17 @@ func (s *Store) RotateRefreshToken(ctx context.Context, oldHash, newHash []byte,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lock the user before the token, the same order as ChangePassword.
+	// The insert below would take this lock anyway for its foreign key,
+	// but only after the token's, and the two could then deadlock.
+	if _, err = tx.Exec(ctx,
+		`SELECT 1 FROM users
+		 WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = $1)
+		 FOR KEY SHARE`,
+		oldHash); err != nil {
+		return uuid.Nil, err
+	}
+
 	var (
 		id, userID, familyID uuid.UUID
 		expired, revoked     bool

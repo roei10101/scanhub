@@ -50,3 +50,55 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	}
 	return u, err
 }
+
+// UserByID looks a user up by primary key.
+func (s *Store) UserByID(ctx context.Context, id uuid.UUID) (User, error) {
+	var u User
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, email, password_hash, created_at FROM users WHERE id = $1`,
+		id,
+	).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	return u, err
+}
+
+// ChangePassword replaces a user's password hash and revokes all of
+// their refresh tokens in one transaction, so there is no moment where
+// the new password is set but an old login can still be extended.
+//
+// oldHash is the hash the caller verified the current password against.
+// If the stored one is different by now, another change won the race and
+// ErrNotFound is returned without touching anything.
+func (s *Store) ChangePassword(ctx context.Context, userID uuid.UUID, oldHash, newHash string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// FOR UPDATE, not the weaker lock a plain UPDATE takes: it conflicts
+	// with the FOR KEY SHARE in RotateRefreshToken, so a refresh cannot
+	// slip a new token in behind the revocation below.
+	var id uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR UPDATE`,
+		userID, oldHash,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, newHash); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
