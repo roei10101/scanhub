@@ -213,6 +213,43 @@ func TestListScansFilters(t *testing.T) {
 	}
 }
 
+func TestListScansViews(t *testing.T) {
+	ts := newTestServer(t)
+	tok := ts.signup("dana@example.com")
+	ts.do("POST", "/v1/scans", tok, toolsentryScan, nil)
+
+	tests := []struct {
+		query         string
+		wantDocuments bool
+	}{
+		{"", true},
+		{"?view=full", true},
+		{"?view=summary", false},
+	}
+	for _, tt := range tests {
+		var page struct {
+			Scans []map[string]any `json:"scans"`
+		}
+		if c := ts.do("GET", "/v1/scans"+tt.query, tok, nil, &page); c != http.StatusOK {
+			t.Fatalf("%q: status %d", tt.query, c)
+		}
+		if len(page.Scans) != 1 || page.Scans[0]["status"] != "queued" {
+			t.Fatalf("%q: unexpected page %v", tt.query, page.Scans)
+		}
+		for _, key := range []string{"input", "result"} {
+			if _, ok := page.Scans[0][key]; ok != tt.wantDocuments {
+				t.Errorf("%q: %s present = %v, want %v", tt.query, key, ok, tt.wantDocuments)
+			}
+		}
+	}
+
+	for _, q := range []string{"view=", "view=short"} {
+		if c := ts.do("GET", "/v1/scans?"+q, tok, nil, nil); c != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", q, c)
+		}
+	}
+}
+
 func TestCreateScanCallbackURL(t *testing.T) {
 	const hook = "https://hooks.example.com/scanhub"
 	withHook := func(url string) string {

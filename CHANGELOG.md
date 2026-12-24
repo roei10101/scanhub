@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `GET /v1/scans?view=summary` lists scans without their `input` and
+  `result`, for overviews that do not need the documents.
+
 ### Changed
 
 - The worker image ships toolsentry v0.7.0, so a submitted document that

@@ -27,11 +27,13 @@ const (
 )
 
 type scanResponse struct {
-	ID         uuid.UUID       `json:"id"`
-	Kind       store.Kind      `json:"kind"`
-	Status     store.Status    `json:"status"`
-	Input      json.RawMessage `json:"input"`
-	Result     json.RawMessage `json:"result"`
+	ID     uuid.UUID    `json:"id"`
+	Kind   store.Kind   `json:"kind"`
+	Status store.Status `json:"status"`
+	// Input and Result are left out of summaries only. Elsewhere a scan
+	// without a result has an explicit null.
+	Input      json.RawMessage `json:"input,omitempty"`
+	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	Attempts   int             `json:"attempts"`
 	CreatedAt  time.Time       `json:"created_at"`
@@ -52,6 +54,13 @@ func toScanResponse(s store.Scan) scanResponse {
 		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, FinishedAt: s.FinishedAt,
 		CallbackURL: s.CallbackURL,
 	}
+}
+
+// toScanSummary is toScanResponse for scans listed without documents.
+func toScanSummary(s store.Scan) scanResponse {
+	resp := toScanResponse(s)
+	resp.Input, resp.Result = nil, nil
+	return resp
 }
 
 type createScanRequest struct {
@@ -236,6 +245,22 @@ type listScansResponse struct {
 	NextCursor string         `json:"next_cursor,omitempty"`
 }
 
+// queryView reads the view parameter of a listing: "full", the default, or
+// "summary" for scans without their input and result.
+func queryView(r *http.Request) (summary bool, err error) {
+	q := r.URL.Query()
+	if !q.Has("view") {
+		return false, nil
+	}
+	switch q.Get("view") {
+	case "full":
+		return false, nil
+	case "summary":
+		return true, nil
+	}
+	return false, errors.New("view must be one of full, summary")
+}
+
 func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 	limit := defaultPageSize
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -256,6 +281,10 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if filter.Summary, err = queryView(r); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx := r.Context()
 	page, err := s.Store.ListScans(ctx, userIDFrom(ctx), filter, r.URL.Query().Get("cursor"), limit)
 	if errors.Is(err, store.ErrBadCursor) {
@@ -266,9 +295,13 @@ func (s *Server) listScans(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	convert := toScanResponse
+	if filter.Summary {
+		convert = toScanSummary
+	}
 	resp := listScansResponse{Scans: make([]scanResponse, 0, len(page.Scans)), NextCursor: page.Next}
 	for _, sc := range page.Scans {
-		resp.Scans = append(resp.Scans, toScanResponse(sc))
+		resp.Scans = append(resp.Scans, convert(sc))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

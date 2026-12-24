@@ -305,6 +305,13 @@ paths:
           schema:
             type: array
             items: { type: string, enum: [queued, running, succeeded, failed, canceled] }
+        - name: view
+          in: query
+          description: |
+            `summary` leaves `input` and `result` out of every scan. Both can
+            be megabytes, so it is the better choice for overviews and for
+            polling.
+          schema: { type: string, enum: [full, summary], default: full }
       responses:
         "200":
           description: One page of scans.
@@ -316,7 +323,10 @@ paths:
                 properties:
                   scans:
                     type: array
-                    items: { $ref: "#/components/schemas/Scan" }
+                    items:
+                      anyOf:
+                        - $ref: "#/components/schemas/Scan"
+                        - $ref: "#/components/schemas/ScanSummary"
                   next_cursor:
                     type: string
                     description: Absent on the last page.
@@ -645,20 +655,29 @@ components:
             enum: [data_exfiltration, unauthorized_action, goal_hijack, benign_control]
 
     Scan:
+      description: A scan with its documents.
+      allOf:
+        - $ref: "#/components/schemas/ScanSummary"
+        - type: object
+          required: [input, result]
+          properties:
+            input:
+              type: object
+              description: The input as submitted.
+            result:
+              description: The scanner's JSON report once the scan succeeded, otherwise null.
+              type: [object, "null"]
+
+    ScanSummary:
+      description: A scan without its input and result.
       type: object
-      required: [id, kind, status, input, result, attempts, created_at, started_at, finished_at]
+      required: [id, kind, status, attempts, created_at, started_at, finished_at]
       properties:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [toolsentry, injecteval] }
         status:
           type: string
           enum: [queued, running, succeeded, failed, canceled]
-        input:
-          type: object
-          description: The input as submitted.
-        result:
-          description: The scanner's JSON report once the scan succeeded, otherwise null.
-          type: [object, "null"]
         error:
           type: string
           description: Why the scan failed. Present only for failed scans.
