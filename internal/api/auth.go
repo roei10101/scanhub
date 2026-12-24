@@ -258,12 +258,17 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		id, err := s.Tokens.Verify(token)
 		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="scanhub", error="invalid_token"`)
-			writeError(w, http.StatusUnauthorized, err.Error())
+			invalidToken(w, err.Error())
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), userIDKey, id)))
 	}
+}
+
+// invalidToken refuses a bearer token that was sent but is not usable.
+func invalidToken(w http.ResponseWriter, msg string) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="scanhub", error="invalid_token"`)
+	writeError(w, http.StatusUnauthorized, msg)
 }
 
 func userIDFrom(ctx context.Context) uuid.UUID {

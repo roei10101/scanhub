@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/roei10101/scanhub/internal/store"
 	"github.com/roei10101/scanhub/internal/testdb"
 )
@@ -469,5 +471,18 @@ func TestDeleteScan(t *testing.T) {
 	again, created, err := s.CreateScanIdempotent(ctx, owner.ID, n, "key-1", []byte("hash"))
 	if err != nil || !created || again.ID == sc.ID {
 		t.Errorf("reusing the key after a delete: created %v, err %v, want a new scan", created, err)
+	}
+}
+
+func TestCreateScanForDeletedUser(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	n := store.NewScan{Kind: store.KindToolsentry, Input: []byte(`{}`)}
+
+	if _, err := s.CreateScan(ctx, uuid.New(), n); !errors.Is(err, store.ErrUserGone) {
+		t.Errorf("got %v, want ErrUserGone", err)
+	}
+	if _, _, err := s.CreateScanIdempotent(ctx, uuid.New(), n, "key", []byte("hash")); !errors.Is(err, store.ErrUserGone) {
+		t.Errorf("with a key: got %v, want ErrUserGone", err)
 	}
 }

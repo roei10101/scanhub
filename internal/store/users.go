@@ -13,6 +13,11 @@ import (
 // ErrEmailTaken is returned by CreateUser when the email is registered.
 var ErrEmailTaken = errors.New("email already registered")
 
+// ErrUserGone is returned when a scan is created for an account that was
+// deleted. Access tokens are checked without a lookup, so one can
+// outlive its account by a few minutes.
+var ErrUserGone = errors.New("account no longer exists")
+
 // User is a registered account.
 type User struct {
 	ID           uuid.UUID
@@ -21,7 +26,15 @@ type User struct {
 	CreatedAt    time.Time
 }
 
-const uniqueViolation = "23505"
+const (
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+)
+
+func hasCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
 
 // CreateUser inserts a user. Emails are unique regardless of case.
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
@@ -31,8 +44,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (Use
 		 RETURNING id, email, password_hash, created_at`,
 		email, passwordHash,
 	).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+	if hasCode(err, uniqueViolation) {
 		return User{}, ErrEmailTaken
 	}
 	return u, err

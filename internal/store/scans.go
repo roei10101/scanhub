@@ -82,12 +82,17 @@ type NewScan struct {
 	CallbackURL string
 }
 
-// CreateScan stores a new queued scan.
+// CreateScan stores a new queued scan. It returns ErrUserGone if the
+// account does not exist.
 func (s *Store) CreateScan(ctx context.Context, userID uuid.UUID, n NewScan) (Scan, error) {
-	return scanRow(s.pool.QueryRow(ctx,
+	scan, err := scanRow(s.pool.QueryRow(ctx,
 		`INSERT INTO scans (user_id, kind, input, callback_url)
 		 VALUES ($1, $2, $3, nullif($4, '')) RETURNING `+scanColumns,
 		userID, n.Kind, n.Input, n.CallbackURL))
+	if hasCode(err, foreignKeyViolation) {
+		return Scan{}, ErrUserGone
+	}
+	return scan, err
 }
 
 // CreateScanIdempotent stores a new queued scan under an idempotency key,
@@ -107,6 +112,9 @@ func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, n Ne
 			userID, n.Kind, n.Input, n.CallbackURL, key, requestHash))
 		if err == nil {
 			return scan, true, nil
+		}
+		if hasCode(err, foreignKeyViolation) {
+			return Scan{}, false, ErrUserGone
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return Scan{}, false, err

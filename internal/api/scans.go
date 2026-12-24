@@ -127,6 +127,10 @@ func (s *Server) createScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if errors.Is(err, store.ErrUserGone) {
+		invalidToken(w, err.Error())
+		return
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
