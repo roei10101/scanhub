@@ -334,7 +334,7 @@ func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
 // running it. The scan may have been queued, or a worker may have
 // claimed it a moment ago, so the message is sent either way; workers
 // ignore jobs they do not hold. A failed publish is only logged: the
-// row is already canceled, and the worker drops the attempt's outcome
+// row is already canceled or deleted, and the worker drops the attempt's outcome
 // when it tries to store it.
 func (s *Server) notifyCanceled(ctx context.Context, id uuid.UUID) {
 	if s.Cancels == nil {

@@ -43,6 +43,10 @@ type passwordChange struct {
 	NewPassword     string `json:"new_password"`
 }
 
+type accountDeletion struct {
+	Password string `json:"password"`
+}
+
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
@@ -244,6 +248,40 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// deleteAccount removes the caller's account and everything it owns. It
+// is a POST because it needs a body, which proxies may drop from a DELETE.
+func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	var req accountDeletion
+	if err := decodeJSON(w, r, authBodyLimit, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	ctx := r.Context()
+	u, err := s.Store.UserByID(ctx, userIDFrom(ctx))
+	if err == nil {
+		err = auth.CheckPassword(u.PasswordHash, req.Password)
+	}
+	var active []uuid.UUID
+	if err == nil {
+		active, err = s.Store.DeleteUser(ctx, u.ID, u.PasswordHash)
+	}
+	switch {
+	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, store.ErrNotFound):
+		// As in changePassword, not found means what was sent is no
+		// longer current.
+		writeError(w, http.StatusForbidden, "password is incorrect")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	for _, id := range active {
+		s.notifyCanceled(ctx, id)
+	}
+	s.Log.Info("account deleted", "request_id", requestIDFrom(ctx), "user_id", u.ID, "active_scans", len(active))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // requireAuth rejects requests without a valid bearer token and puts
