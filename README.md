@@ -119,7 +119,7 @@ interactive reference at `/docs`.
 | `POST` | `/v1/auth/password` | Change your password and sign out every other client |
 | `POST` | `/v1/auth/delete-account` | Delete your account, its logins and all of its scans |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
-| `GET` | `/v1/scans?limit=&cursor=&kind=&status=` | Your scans, newest first, cursor-paginated and filterable |
+| `GET` | `/v1/scans?limit=&cursor=&kind=&status=&view=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
 | `DELETE` | `/v1/scans/{id}` | Delete a finished scan with its input and result |
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
@@ -129,9 +129,13 @@ interactive reference at `/docs`.
 repeated parameter, so a CI job can fetch only what needs attention:
 
 ```bash
-curl -s "$API/v1/scans?status=failed,canceled&kind=toolsentry" \
+curl -s "$API/v1/scans?status=failed,canceled&kind=toolsentry&view=summary" \
   -H "Authorization: Bearer $TOKEN" | jq '.scans[] | {id, status, error}'
 ```
+
+`view=summary` leaves out each scan's `input` and `result`, which can be
+megabytes per scan. The database does not read them either, so use it for
+overviews and polling.
 
 `POST /v1/scans` takes an optional `Idempotency-Key` header, so a client
 that timed out can retry without starting the scan twice:
