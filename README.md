@@ -18,7 +18,7 @@ Two scanners are built in:
 
 | Kind | Scanner | What it checks |
 |---|---|---|
-| `toolsentry` | [toolsentry](https://github.com/roei10101/toolsentry) | MCP tool definitions for tool poisoning: hidden instructions, invisible Unicode, credential paths, exfiltration wording |
+| `toolsentry` | [toolsentry](https://github.com/roei10101/toolsentry) | MCP tool definitions and server instructions for tool poisoning: hidden instructions, invisible Unicode, credential paths, exfiltration wording |
 | `injecteval` | [injecteval](https://github.com/roei10101/injecteval) | How often a tool-using model follows indirect prompt injections, with and without defenses |
 
 Both are CLIs. scanhub turns them into a multi-user service: accounts and

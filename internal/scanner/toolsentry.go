@@ -13,7 +13,8 @@ import (
 // ToolsentryInput is the scan input for kind "toolsentry".
 type ToolsentryInput struct {
 	// Document is an MCP tool list in any shape toolsentry accepts: a
-	// bare array, a tools/list result or a full JSON-RPC response.
+	// bare array, a tools/list result or a full JSON-RPC response. An
+	// object may also hold the server's "instructions".
 	Document json.RawMessage `json:"document"`
 	// MinSeverity hides findings below low, medium or high.
 	MinSeverity string `json:"min_severity,omitempty"`

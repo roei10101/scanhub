@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     -o /out/scanhub ./cmd/scanhub
 
 FROM golang:${GO_VERSION}-alpine AS toolsentry
-ARG TOOLSENTRY_VERSION=v0.6.0
+ARG TOOLSENTRY_VERSION=v0.7.0
 RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags "-s -w" \
     github.com/roei10101/toolsentry/cmd/toolsentry@${TOOLSENTRY_VERSION}

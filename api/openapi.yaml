@@ -609,7 +609,9 @@ components:
         document:
           description: |
             MCP tool definitions: a bare array of tools, a `tools/list`
-            result (`{"tools": [...]}`) or a full JSON-RPC response.
+            result (`{"tools": [...]}`) or a full JSON-RPC response. An
+            object may also carry the server's `instructions` string, which
+            is scanned like a description.
           oneOf:
             - type: array
             - type: object

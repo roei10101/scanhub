@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The worker image ships toolsentry v0.7.0, so a submitted document that
+  holds an `instructions` string next to its tools has that scanned too.
+
 ### Fixed
 
 - `injecteval` scans accept the `toolguard` defense, which the API refused
