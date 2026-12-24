@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -212,6 +213,44 @@ func TestListScansFilters(t *testing.T) {
 	}
 	if len(second.Scans) != 1 || second.Scans[0].ID != queuedIE.ID || second.Next != "" {
 		t.Errorf("second filtered page: %+v", second)
+	}
+}
+
+func TestListScansSummary(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "dana@example.com")
+	sc, err := s.CreateScan(ctx, u.ID, store.NewScan{
+		Kind: store.KindToolsentry, Input: json.RawMessage(`{"document": []}`), CallbackURL: "https://example.com/hook",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimScan(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteScan(ctx, sc.ID, json.RawMessage(`{"findings": []}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	full, err := s.ListScans(ctx, u.ID, store.ScanFilter{}, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := s.ListScans(ctx, u.ID, store.ScanFilter{Summary: true}, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Scans) != 1 || len(summary.Scans) != 1 {
+		t.Fatalf("got %d and %d scans, want 1 each", len(full.Scans), len(summary.Scans))
+	}
+	want := full.Scans[0]
+	if want.Input == nil || want.Result == nil {
+		t.Fatalf("full listing lost its documents: %+v", want)
+	}
+	want.Input, want.Result = nil, nil
+	if !reflect.DeepEqual(summary.Scans[0], want) {
+		t.Errorf("summary differs in more than the documents:\n got %+v\nwant %+v", summary.Scans[0], want)
 	}
 }
 

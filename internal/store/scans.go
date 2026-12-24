@@ -64,6 +64,12 @@ type Scan struct {
 const scanColumns = `id, user_id, kind, status, input, result, coalesce(error, ''),
 	attempts, created_at, started_at, finished_at, coalesce(callback_url, '')`
 
+// summaryColumns is scanColumns without the two documents. They can be
+// megabytes each, and Postgres does not read them from TOAST storage
+// unless the query names them.
+const summaryColumns = `id, user_id, kind, status, NULL::jsonb, NULL::jsonb, coalesce(error, ''),
+	attempts, created_at, started_at, finished_at, coalesce(callback_url, '')`
+
 func scanRow(row pgx.Row) (Scan, error) {
 	var s Scan
 	err := row.Scan(&s.ID, &s.UserID, &s.Kind, &s.Status, &s.Input, &s.Result, &s.Error,
@@ -159,6 +165,9 @@ type Page struct {
 type ScanFilter struct {
 	Kinds    []Kind
 	Statuses []Status
+	// Summary leaves Input and Result nil in the scans returned. It does
+	// not change which scans match.
+	Summary bool
 }
 
 // ListScans returns userID's scans that match f, newest first. It uses
@@ -171,7 +180,11 @@ func (s *Store) ListScans(ctx context.Context, userID uuid.UUID, f ScanFilter, c
 	}
 	// Fetch one extra row to learn whether another page exists.
 	args := []any{userID, limit + 1}
-	query := `SELECT ` + scanColumns + ` FROM scans WHERE user_id = $1`
+	columns := scanColumns
+	if f.Summary {
+		columns = summaryColumns
+	}
+	query := `SELECT ` + columns + ` FROM scans WHERE user_id = $1`
 	if after != nil {
 		args = append(args, after.CreatedAt, after.ID)
 		query += fmt.Sprintf(` AND (created_at, id) < ($%d, $%d)`, len(args)-1, len(args))
