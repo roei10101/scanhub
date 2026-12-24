@@ -24,7 +24,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The worker image pins its scanners to released versions (toolsentry
-  v0.6.0, injecteval v0.2.0) instead of whatever was newest at build time.
+  v0.6.0, injecteval v0.3.0) instead of whatever was newest at build time.
   Override them with the `TOOLSENTRY_VERSION` and `INJECTEVAL_REF` build
   arguments.
 

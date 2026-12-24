@@ -35,7 +35,7 @@ ENTRYPOINT ["/usr/local/bin/scanhub"]
 CMD ["serve"]
 
 FROM python:${PYTHON_VERSION}-slim AS worker
-ARG INJECTEVAL_REF=v0.2.0
+ARG INJECTEVAL_REF=v0.3.0
 RUN pip install --no-cache-dir \
         "injecteval @ https://github.com/roei10101/injecteval/archive/${INJECTEVAL_REF}.tar.gz" \
     && useradd --system --uid 10001 --create-home scanhub
