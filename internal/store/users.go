@@ -114,3 +114,46 @@ func (s *Store) ChangePassword(ctx context.Context, userID uuid.UUID, oldHash, n
 	}
 	return tx.Commit(ctx)
 }
+
+// DeleteUser removes an account with its scans and refresh tokens. It
+// returns the scans that were queued or running, so the caller can tell
+// the workers to stop them.
+//
+// oldHash is the hash the caller verified the password against, as in
+// ChangePassword; ErrNotFound means it is no longer the stored one.
+func (s *Store) DeleteUser(ctx context.Context, userID uuid.UUID, oldHash string) ([]uuid.UUID, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Locking the user first keeps new scans out: their foreign key check
+	// waits for this transaction and then fails, so none can be created
+	// after the list below is read.
+	var id uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR UPDATE`,
+		userID, oldHash,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM scans WHERE user_id = $1 AND status IN ('queued', 'running')`, userID)
+	if err != nil {
+		return nil, err
+	}
+	active, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	// Scans and refresh tokens go with the user through ON DELETE CASCADE.
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
+		return nil, err
+	}
+	return active, tx.Commit(ctx)
+}

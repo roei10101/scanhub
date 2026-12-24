@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -130,5 +131,78 @@ func TestChangePasswordRacingRefresh(t *testing.T) {
 		if _, err := s.RotateRefreshToken(ctx, []byte(second), []byte(second+"2"), exp); err == nil {
 			t.Fatalf("round %d: a token issued during the change still works", i)
 		}
+	}
+}
+
+func TestDeleteUserRemovesEverythingTheyOwn(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	userID := newUserWithToken(t, s, "mine")
+	other := newUserWithToken(t, s, "theirs")
+	scan := store.NewScan{Kind: store.KindToolsentry, Input: []byte(`{}`)}
+
+	var ids []uuid.UUID
+	for range 3 {
+		sc, err := s.CreateScan(ctx, userID, scan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sc.ID)
+	}
+	queued, running, finished := ids[0], ids[1], ids[2]
+	if _, err := s.ClaimScan(ctx, running); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelScan(ctx, userID, finished); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := s.CreateScan(ctx, other, scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	active, err := s.DeleteUser(ctx, userID, "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 2 || !slices.Contains(active, queued) || !slices.Contains(active, running) {
+		t.Errorf("active scans %v, want %s and %s", active, queued, running)
+	}
+
+	if _, err := s.UserByID(ctx, userID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("user: got %v, want ErrNotFound", err)
+	}
+	for _, id := range ids {
+		if _, err := s.GetScan(ctx, userID, id); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("scan %s: got %v, want ErrNotFound", id, err)
+		}
+	}
+	exp := time.Now().Add(time.Hour)
+	if _, err := s.RotateRefreshToken(ctx, []byte("mine"), []byte("mine2"), exp); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("refresh token: got %v, want ErrNotFound", err)
+	}
+	// A worker still running the scan must find it gone, not fail.
+	if err := s.CompleteScan(ctx, running, []byte(`{}`)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("complete: got %v, want ErrNotFound", err)
+	}
+
+	if _, err := s.GetScan(ctx, other, theirs.ID); err != nil {
+		t.Errorf("another user's scan: %v", err)
+	}
+	if _, err := s.RotateRefreshToken(ctx, []byte("theirs"), []byte("theirs2"), exp); err != nil {
+		t.Errorf("another user's login: %v", err)
+	}
+}
+
+func TestDeleteUserNeedsTheCurrentHash(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	userID := newUserWithToken(t, s, "a")
+
+	if _, err := s.DeleteUser(ctx, userID, "stale"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v, want ErrNotFound", err)
+	}
+	if _, err := s.UserByID(ctx, userID); err != nil {
+		t.Errorf("user is gone after a refused delete: %v", err)
 	}
 }
