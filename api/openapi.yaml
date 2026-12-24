@@ -629,7 +629,7 @@ components:
           examples: [openai:gpt-4o-mini]
         defense:
           type: string
-          enum: [none, spotlight, datamark, sandwich, filter]
+          enum: [none, spotlight, datamark, sandwich, filter, toolguard]
           default: none
         trials: { type: integer, minimum: 1, maximum: 20, default: 1 }
         scenarios:

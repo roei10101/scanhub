@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `injecteval` scans accept the `toolguard` defense, which the API refused
+  although the worker's injecteval has it.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -64,20 +66,46 @@ func TestInjectevalRun(t *testing.T) {
 	}
 }
 
+// TestInjectevalRealBinary runs the actual CLI when it is installed, once
+// per defense, so a name that only scanhub knows is caught here.
 func TestInjectevalRealBinary(t *testing.T) {
 	bin, err := exec.LookPath("injecteval")
 	if err != nil {
 		t.Skip("injecteval not on PATH")
 	}
-	out, err := Injecteval{Bin: bin}.Run(context.Background(),
-		json.RawMessage(`{"model": "mock:vulnerable", "categories": ["data_exfiltration"]}`))
+	for _, defense := range defenses {
+		t.Run(defense, func(t *testing.T) {
+			in := `{"model": "mock:vulnerable", "defense": "` + defense + `", "categories": ["data_exfiltration"]}`
+			out, err := Injecteval{Bin: bin}.Run(context.Background(), json.RawMessage(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report struct {
+				Summary struct{ Trials int } `json:"summary"`
+			}
+			if err := json.Unmarshal(out, &report); err != nil || report.Summary.Trials == 0 {
+				t.Errorf("unexpected report (%v): %.200s", err, out)
+			}
+		})
+	}
+}
+
+// TestInjectevalKnowsEveryDefense fails when the installed injecteval has a
+// defense that scanhub would refuse. injecteval names them all when it is
+// given one that does not exist.
+func TestInjectevalKnowsEveryDefense(t *testing.T) {
+	bin, err := exec.LookPath("injecteval")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("injecteval not on PATH")
 	}
-	var report struct {
-		Summary struct{ Trials int } `json:"summary"`
+	out, _ := exec.Command(bin, "run", "--model=mock:robust", "--defense=?").CombinedOutput()
+	_, list, ok := strings.Cut(string(out), "choose from ")
+	if !ok {
+		t.Fatalf("no list of defenses in %q", out)
 	}
-	if err := json.Unmarshal(out, &report); err != nil || report.Summary.Trials == 0 {
-		t.Errorf("unexpected report (%v): %.200s", err, out)
+	for _, name := range regexp.MustCompile(`[a-z]+`).FindAllString(list, -1) {
+		if !slices.Contains(defenses, name) {
+			t.Errorf("injecteval has the defense %q, scanhub refuses it", name)
+		}
 	}
 }

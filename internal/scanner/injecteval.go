@@ -32,7 +32,7 @@ const (
 var (
 	modelRe    = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$`)
 	scenarioRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-	defenses   = []string{"none", "spotlight", "datamark", "sandwich", "filter"}
+	defenses   = []string{"none", "spotlight", "datamark", "sandwich", "filter", "toolguard"}
 	categories = []string{"data_exfiltration", "unauthorized_action", "goal_hijack", "benign_control"}
 )
 
