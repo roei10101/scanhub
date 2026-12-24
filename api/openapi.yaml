@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: scanhub API
-  version: 0.2.0
+  version: 0.3.0
   summary: Run MCP tool scans and prompt-injection evaluations as background jobs.
   description: |
     Submit a scan, get back a job ID right away, and poll it until the
