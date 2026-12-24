@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `POST /v1/auth/delete-account` removes the caller's account with its
+  refresh tokens and scans, after checking the password. Scans still
+  running are stopped.
 - `POST /v1/auth/password` changes the caller's password. It needs the
   current one, revokes every refresh token of the account and returns
   tokens for a new login.

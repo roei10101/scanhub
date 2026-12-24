@@ -117,6 +117,7 @@ interactive reference at `/docs`.
 | `POST` | `/v1/auth/refresh` | Trade a refresh token for new tokens (rotating) |
 | `POST` | `/v1/auth/logout` | Revoke a refresh token and the login it belongs to |
 | `POST` | `/v1/auth/password` | Change your password and sign out every other client |
+| `POST` | `/v1/auth/delete-account` | Delete your account, its logins and all of its scans |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=&kind=&status=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
@@ -152,7 +153,9 @@ its key, and the retry starts a fresh scan.
 Scan inputs can hold internal tool definitions, so a scan does not have to
 wait for the retention purge: `DELETE /v1/scans/{id}` removes the row, input
 and result included. Only finished scans can be deleted; a queued or running
-one answers `409` until it is canceled.
+one answers `409` until it is canceled. `POST /v1/auth/delete-account`
+removes everything at once, running scans included. It takes the password in
+the body and cannot be undone.
 
 ### Callbacks
 
@@ -339,8 +342,9 @@ one can catch up by listing scans with `?status=succeeded,failed`.
 - Tokens: the algorithm is pinned to HS256, expiry and issuer are required.
   Refresh tokens are stored hashed, rotate on every use and revoke their
   whole login when reused.
-- Changing a password takes the current one, not just a bearer token, and
-  ends every other login. Attempts are rate limited per account.
+- Changing a password or deleting the account takes the current password,
+  not just a bearer token. A change ends every other login. Attempts at
+  either share one rate limit per account.
 - Isolation between users is enforced in SQL: every read and update is
   scoped by `user_id`. Another user's scan returns `404`, not `403`.
 - Scan input is data, never code: toolsentry documents go in on stdin;
@@ -419,7 +423,9 @@ internal/e2e        API + queue + worker + database together
 ## Limitations and roadmap
 
 - Neither logout nor a password change cuts off an access token that was
-  already issued; it stays valid for up to `SCANHUB_TOKEN_TTL`.
+  already issued; it stays valid for up to `SCANHUB_TOKEN_TTL`. After an
+  account is deleted its token has nothing left to read and cannot create
+  scans.
 - There is no email delivery, so a forgotten password cannot be reset.
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
