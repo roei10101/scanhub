@@ -284,9 +284,53 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// requireAuth rejects requests without a valid bearer token and puts
-// the caller's user ID in the request context.
+// requireAuth rejects requests without a valid access token or API key
+// and puts the caller's user ID in the request context.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return withBearer(func(w http.ResponseWriter, r *http.Request, token string) {
+		if !auth.IsAPIKey(token) {
+			s.serveLogin(w, r, token, next)
+			return
+		}
+		id, err := s.Store.UseAPIKey(r.Context(), auth.HashAPIKey(token))
+		if errors.Is(err, store.ErrNotFound) {
+			invalidToken(w, "invalid or expired API key")
+			return
+		}
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		next(w, withUserID(r, id))
+	})
+}
+
+// requireLogin is requireAuth for the routes that manage the account
+// itself. It takes access tokens only, so a key that leaks from a CI job
+// can reach scans but not list, delete or create keys.
+func (s *Server) requireLogin(next http.HandlerFunc) http.HandlerFunc {
+	return withBearer(func(w http.ResponseWriter, r *http.Request, token string) {
+		if auth.IsAPIKey(token) {
+			writeError(w, http.StatusForbidden, "API keys cannot manage the account; log in instead")
+			return
+		}
+		s.serveLogin(w, r, token, next)
+	})
+}
+
+// serveLogin calls next as the user an access token was issued to.
+func (s *Server) serveLogin(w http.ResponseWriter, r *http.Request, token string, next http.HandlerFunc) {
+	id, err := s.Tokens.Verify(token)
+	if err != nil {
+		invalidToken(w, err.Error())
+		return
+	}
+	next(w, withUserID(r, id))
+}
+
+// withBearer passes on the bearer token of a request, or refuses the
+// request if it has none.
+func withBearer(next func(w http.ResponseWriter, r *http.Request, token string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
@@ -294,12 +338,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
-		id, err := s.Tokens.Verify(token)
-		if err != nil {
-			invalidToken(w, err.Error())
-			return
-		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userIDKey, id)))
+		next(w, r, token)
 	}
 }
 
@@ -307,6 +346,10 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 func invalidToken(w http.ResponseWriter, msg string) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="scanhub", error="invalid_token"`)
 	writeError(w, http.StatusUnauthorized, msg)
+}
+
+func withUserID(r *http.Request, id uuid.UUID) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), userIDKey, id))
 }
 
 func userIDFrom(ctx context.Context) uuid.UUID {

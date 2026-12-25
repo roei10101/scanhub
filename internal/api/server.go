@@ -79,13 +79,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/logout", s.limit("logout", s.AuthRate, s.clientIP, s.logout))
 	// Counted per account: guessing the current password with a stolen
 	// access token should not get easier by switching addresses.
-	mux.HandleFunc("POST /v1/auth/password", s.requireAuth(s.limit("password", s.AuthRate, s.byUser, s.changePassword)))
+	mux.HandleFunc("POST /v1/auth/password", s.requireLogin(s.limit("password", s.AuthRate, s.byUser, s.changePassword)))
 	// The same budget for everything that checks the password, or guesses
 	// could be split between them.
-	mux.HandleFunc("POST /v1/auth/delete-account", s.requireAuth(s.limit("password", s.AuthRate, s.byUser, s.deleteAccount)))
-	mux.HandleFunc("POST /v1/api-keys", s.requireAuth(s.limit("password", s.AuthRate, s.byUser, s.createAPIKey)))
-	mux.HandleFunc("GET /v1/api-keys", s.requireAuth(s.listAPIKeys))
-	mux.HandleFunc("DELETE /v1/api-keys/{id}", s.requireAuth(s.deleteAPIKey))
+	mux.HandleFunc("POST /v1/auth/delete-account", s.requireLogin(s.limit("password", s.AuthRate, s.byUser, s.deleteAccount)))
+	mux.HandleFunc("POST /v1/api-keys", s.requireLogin(s.limit("password", s.AuthRate, s.byUser, s.createAPIKey)))
+	mux.HandleFunc("GET /v1/api-keys", s.requireLogin(s.listAPIKeys))
+	mux.HandleFunc("DELETE /v1/api-keys/{id}", s.requireLogin(s.deleteAPIKey))
 	mux.HandleFunc("POST /v1/scans", s.requireAuth(s.limit("scans", s.ScanRate, s.byUser, s.createScan)))
 	mux.HandleFunc("GET /v1/scans", s.requireAuth(s.listScans))
 	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))
