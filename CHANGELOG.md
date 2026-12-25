@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- API keys for scripts and CI jobs: `POST`, `GET` and `DELETE` on
+  `/v1/api-keys`. A key works as a bearer token on the scan endpoints only,
+  can expire, and is stored hashed.
+- Migration `0007_api_keys`.
 - `GET /v1/scans?view=summary` lists scans without their `input` and
   `result`, for overviews that do not need the documents.
 

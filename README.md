@@ -118,6 +118,9 @@ interactive reference at `/docs`.
 | `POST` | `/v1/auth/logout` | Revoke a refresh token and the login it belongs to |
 | `POST` | `/v1/auth/password` | Change your password and sign out every other client |
 | `POST` | `/v1/auth/delete-account` | Delete your account, its logins and all of its scans |
+| `POST` | `/v1/api-keys` | Create an API key for a script or CI job |
+| `GET` | `/v1/api-keys` | Your API keys, without their secrets |
+| `DELETE` | `/v1/api-keys/{id}` | Delete an API key |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=&kind=&status=&view=` | Your scans, newest first, cursor-paginated and filterable |
 | `GET` | `/v1/scans/{id}` | One scan with its result |
@@ -160,6 +163,22 @@ and result included. Only finished scans can be deleted; a queued or running
 one answers `409` until it is canceled. `POST /v1/auth/delete-account`
 removes everything at once, running scans included. It takes the password in
 the body and cannot be undone.
+
+### API keys
+
+A CI job should not hold your password. Give it an API key:
+
+```bash
+curl -s "$API/v1/api-keys" -H "Authorization: Bearer $TOKEN" \
+  -d '{"name": "nightly CI", "password": "correct horse battery",
+       "expires_at": "2027-06-30T00:00:00Z"}' | jq -r .key
+```
+
+The key (`shk_...`) is shown once. Send it as the bearer token on
+`/v1/scans`, where it can do everything your login can. Every other endpoint
+answers it with `403`, so a leaked key cannot change the password or create
+more keys. Without `expires_at` it works until you delete it; the list shows
+when each key was last used. An account can have 20.
 
 ### Callbacks
 
@@ -211,7 +230,7 @@ All settings are environment variables.
 | `SCANHUB_WORKER_CONCURRENCY` | `4` | Scans one worker runs in parallel |
 | `SCANHUB_RETRY_BASE_DELAY` | `5s` | First wait before retrying a transient failure |
 | `SCANHUB_RETRY_MAX_DELAY` | `2m` | Cap for the doubling retry wait |
-| `SCANHUB_RATE_AUTH` | `10/1m` | Register, login, refresh and logout calls per client IP; password changes per user |
+| `SCANHUB_RATE_AUTH` | `10/1m` | Register, login, refresh and logout calls per client IP; requests that check the password (change, account deletion, new API key) per user |
 | `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user |
 | `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
 | `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
@@ -324,6 +343,11 @@ the login, but an access token already handed out works until it expires.
 Changing the password revokes every login of the account in the same
 transaction that stores the new hash.
 
+**API keys are looked up on every request.** Unlike access tokens they live
+for months, so deleting one has to work at once, which rules out a signed
+token. That costs one indexed read per request, plus a write at most once a
+minute per key for its last use.
+
 **Idempotency keys on the scan row.** A separate key table would need its
 own expiry job and a second write per request. Storing the key and a
 SHA-256 of the request on the scan, with a partial unique index on
@@ -346,9 +370,12 @@ one can catch up by listing scans with `?status=succeeded,failed`.
 - Tokens: the algorithm is pinned to HS256, expiry and issuer are required.
   Refresh tokens are stored hashed, rotate on every use and revoke their
   whole login when reused.
-- Changing a password or deleting the account takes the current password,
-  not just a bearer token. A change ends every other login. Attempts at
-  either share one rate limit per account.
+- Changing a password, creating an API key or deleting the account takes
+  the current password, not just a bearer token. Attempts at any of them
+  share one rate limit per account. A password change ends every other
+  login but leaves API keys alone, so rotating a password does not break CI;
+  after a compromise, review and delete the keys too.
+- API keys are stored as SHA-256 hashes and reach the scan endpoints only.
 - Isolation between users is enforced in SQL: every read and update is
   scoped by `user_id`. Another user's scan returns `404`, not `403`.
 - Scan input is data, never code: toolsentry documents go in on stdin;

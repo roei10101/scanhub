@@ -8,6 +8,8 @@ info:
     worker has stored the result, or pass a `callback_url` to be told when
     it finishes (see the `scanFinished` webhook). Every request except registration,
     login and the health probes needs a bearer token from `/v1/auth/login`.
+    Scripts and CI jobs can use an API key from `/v1/api-keys` instead; it
+    works on `/v1/scans` only.
 
     Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
     details with the `application/problem+json` media type.
@@ -22,6 +24,8 @@ servers:
 tags:
   - name: auth
     description: Accounts and access tokens.
+  - name: api-keys
+    description: Long-lived credentials for scripts and CI jobs.
   - name: scans
     description: Submit scans and read their results.
   - name: health
@@ -188,11 +192,88 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
+  /v1/api-keys:
+    post:
+      tags: [api-keys]
+      summary: Create an API key
+      description: |
+        Needs the password as well as the access token. The response is the
+        only time the key itself is shown. Send it as a bearer token on
+        `/v1/scans`; every other endpoint answers 403 to a key.
+
+        Changing the password does not end API keys. Delete the ones you no
+        longer trust.
+      operationId: createAPIKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAPIKey" }
+      responses:
+        "201":
+          description: Key created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewAPIKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The password is wrong, or the request was made with an API key.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: The account already has 20 API keys.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    get:
+      tags: [api-keys]
+      summary: List your API keys, newest first
+      operationId: listAPIKeys
+      responses:
+        "200":
+          description: All keys, expired ones included, without their secrets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_keys]
+                properties:
+                  api_keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/APIKey" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/LoginRequired" }
+
+  /v1/api-keys/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [api-keys]
+      summary: Delete an API key
+      description: The key stops working right away.
+      operationId: deleteAPIKey
+      responses:
+        "204": { description: The key is gone. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/LoginRequired" }
+        "404":
+          description: No such key, or it belongs to another user.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
   /v1/scans:
     post:
       tags: [scans]
       summary: Submit a scan
       operationId: createScan
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
       description: |
         Send an `Idempotency-Key` to make retries safe: a repeat of the same
         request with the same key returns the scan the first one created
@@ -277,6 +358,7 @@ paths:
       tags: [scans]
       summary: List your scans, newest first
       operationId: listScans
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
       parameters:
         - name: limit
           in: query
@@ -340,6 +422,7 @@ paths:
       tags: [scans]
       summary: Get a scan and its result
       operationId: getScan
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
       responses:
         "200":
           description: The scan.
@@ -356,6 +439,7 @@ paths:
         running scan has to be canceled first. The scan's `Idempotency-Key`
         can be used again afterwards.
       operationId: deleteScan
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
       responses:
         "204":
           description: The scan is gone.
@@ -378,6 +462,7 @@ paths:
         away and its scanner process is stopped; any result it produces
         after that is discarded.
       operationId: cancelScan
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
       responses:
         "200":
           description: The canceled scan.
@@ -461,6 +546,12 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Access token from `/v1/auth/login`.
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: shk_...
+      description: API key from `/v1/api-keys`, sent like an access token.
 
   parameters:
     ScanID:
@@ -476,7 +567,12 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Unauthorized:
-      description: Missing, invalid or expired bearer token.
+      description: Missing, invalid or expired access token or API key.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    LoginRequired:
+      description: The request was made with an API key; log in instead.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -488,7 +584,8 @@ components:
     TooManyRequests:
       description: |
         The rate limit for this operation is used up. Registration and
-        login are limited per client IP, scan submission per user.
+        login are limited per client IP, scan submission and anything that
+        checks the password of a signed-in user per user.
       headers:
         Retry-After:
           description: Seconds until the limit resets.
@@ -549,6 +646,50 @@ components:
       required: [refresh_token]
       properties:
         refresh_token: { type: string }
+
+    CreateAPIKey:
+      type: object
+      additionalProperties: false
+      required: [name, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: What the key is for, to recognize it in the list.
+          examples: [nightly CI]
+        password: { type: string, format: password }
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key stops working. Without it the key works until it is deleted.
+
+    APIKey:
+      type: object
+      required: [id, name, hint, created_at, expires_at, last_used_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        hint:
+          type: string
+          description: The first characters of the key.
+          examples: [shk_9fQ2]
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+          description: Up to a minute behind.
+
+    NewAPIKey:
+      allOf:
+        - $ref: "#/components/schemas/APIKey"
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: The key itself. It is not stored and cannot be shown again.
 
     CreateScan:
       description: The shape of `input` depends on `kind`.
