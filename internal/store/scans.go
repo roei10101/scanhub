@@ -36,6 +36,11 @@ const (
 	StatusCanceled  Status = "canceled"
 )
 
+// Finished reports whether s is final: the scan will not change again.
+func (s Status) Finished() bool {
+	return s == StatusSucceeded || s == StatusFailed || s == StatusCanceled
+}
+
 // ErrConflict is returned when a scan is not in a state that allows the
 // requested transition, such as canceling a scan that already finished.
 var ErrConflict = errors.New("scan is not in a state that allows this")
@@ -151,6 +156,19 @@ func (s *Store) CreateScanIdempotent(ctx context.Context, userID uuid.UUID, n Ne
 func (s *Store) GetScan(ctx context.Context, userID, id uuid.UUID) (Scan, error) {
 	return scanRow(s.pool.QueryRow(ctx,
 		`SELECT `+scanColumns+` FROM scans WHERE id = $1 AND user_id = $2`, id, userID))
+}
+
+// ScanStatus returns only the status of a scan owned by userID. Unlike
+// GetScan it does not read the input and result, which can be megabytes,
+// so it is cheap enough to call repeatedly.
+func (s *Store) ScanStatus(ctx context.Context, userID, id uuid.UUID) (Status, error) {
+	var status Status
+	err := s.pool.QueryRow(ctx,
+		`SELECT status FROM scans WHERE id = $1 AND user_id = $2`, id, userID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return status, err
 }
 
 // Page is a slice of results plus the cursor for the next slice. Next

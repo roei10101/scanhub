@@ -525,3 +525,35 @@ func TestCreateScanForDeletedUser(t *testing.T) {
 		t.Errorf("with a key: got %v, want ErrUserGone", err)
 	}
 }
+
+func TestScanStatus(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	owner := newUser(t, s, "owner@example.com")
+	other := newUser(t, s, "other@example.com")
+	sc, err := s.CreateScan(ctx, owner.ID, store.NewScan{Kind: store.KindToolsentry, Input: json.RawMessage(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expect := func(want store.Status, finished bool) {
+		t.Helper()
+		got, err := s.ScanStatus(ctx, owner.ID, sc.ID)
+		if err != nil || got != want || got.Finished() != finished {
+			t.Errorf("got %q (finished %v), %v; want %q (finished %v)", got, got.Finished(), err, want, finished)
+		}
+	}
+	expect(store.StatusQueued, false)
+	if _, err := s.ClaimScan(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	expect(store.StatusRunning, false)
+	if err := s.CompleteScan(ctx, sc.ID, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	expect(store.StatusSucceeded, true)
+
+	if _, err := s.ScanStatus(ctx, other.ID, sc.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("another user's scan: got %v, want ErrNotFound", err)
+	}
+}
