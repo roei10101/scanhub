@@ -311,8 +311,22 @@ func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	wait, err := queryWait(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx := r.Context()
-	scan, err := s.Store.GetScan(ctx, userIDFrom(ctx), id)
+	if wait > 0 {
+		err = s.awaitFinish(ctx, userIDFrom(ctx), id, wait)
+	}
+	if ctx.Err() != nil {
+		return // the client gave up waiting
+	}
+	var scan store.Scan
+	if err == nil {
+		scan, err = s.Store.GetScan(ctx, userIDFrom(ctx), id)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "scan not found")
 		return

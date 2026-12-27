@@ -421,14 +421,26 @@ paths:
     get:
       tags: [scans]
       summary: Get a scan and its result
+      description: |
+        With `wait`, the response is held back until the scan finishes or
+        the wait is over, whichever comes first. It is the same `200`
+        either way, so check `status` and ask again if the scan is still
+        `queued` or `running`. A busy server, or one that is shutting down,
+        may answer early.
       operationId: getScan
       security: [{ bearerAuth: [] }, { apiKey: [] }]
+      parameters:
+        - name: wait
+          in: query
+          description: Seconds to wait for the scan to finish.
+          schema: { type: integer, minimum: 0, maximum: 20, default: 0 }
       responses:
         "200":
           description: The scan.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scan" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:

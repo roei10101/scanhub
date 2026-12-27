@@ -37,6 +37,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer stopMetrics(context.WithoutCancel(ctx))
 
+	draining := make(chan struct{})
 	srv := &api.Server{
 		Store:          store.New(pool),
 		Queue:          q,
@@ -55,6 +56,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			Enabled:      len(cfg.CallbackSecret) > 0,
 			AllowPrivate: cfg.CallbackAllowPrivate,
 		},
+		Draining: draining,
 		Ready: func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {
 				return err
@@ -68,10 +70,12 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    16 << 10,
+		// Has to leave room for api.MaxWait plus sending the scan.
+		WriteTimeout:   api.MaxWait + 10*time.Second,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 16 << 10,
 	}
+	httpSrv.RegisterOnShutdown(func() { close(draining) })
 
 	errc := make(chan error, 1)
 	go func() {

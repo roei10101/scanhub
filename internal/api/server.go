@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	apispec "github.com/roei10101/scanhub/api"
@@ -61,8 +62,14 @@ type Server struct {
 	Metrics *metrics.Metrics
 	// Callbacks decides whether scans may carry a callback_url.
 	Callbacks CallbackPolicy
+	// Draining is closed when the server starts to shut down. Requests
+	// waiting for a scan then answer at once instead of holding up the
+	// shutdown. Nil means they always wait their full time.
+	Draining <-chan struct{}
 	// Ready reports whether downstream dependencies are reachable.
 	Ready func(ctx context.Context) error
+
+	waiting atomic.Int64
 }
 
 // Handler returns the API with all middleware applied.
