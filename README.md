@@ -123,7 +123,7 @@ interactive reference at `/docs`.
 | `DELETE` | `/v1/api-keys/{id}` | Delete an API key |
 | `POST` | `/v1/scans` | Submit a scan, returns `202` and a `Location` |
 | `GET` | `/v1/scans?limit=&cursor=&kind=&status=&view=` | Your scans, newest first, cursor-paginated and filterable |
-| `GET` | `/v1/scans/{id}` | One scan with its result |
+| `GET` | `/v1/scans/{id}?wait=` | One scan with its result; `wait` holds the answer until it finishes |
 | `DELETE` | `/v1/scans/{id}` | Delete a finished scan with its input and result |
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
@@ -139,6 +139,22 @@ curl -s "$API/v1/scans?status=failed,canceled&kind=toolsentry&view=summary" \
 `view=summary` leaves out each scan's `input` and `result`, which can be
 megabytes per scan. The database does not read them either, so use it for
 overviews and polling.
+
+A script that needs the result does not have to sleep and poll.
+`?wait=20` holds the request until the scan finishes, for up to 20 seconds:
+
+```bash
+url="$API/v1/scans/$id?wait=20"
+while scan=$(curl -sf "$url" -H "Authorization: Bearer $TOKEN"); do
+  jq -e .finished_at <<<"$scan" >/dev/null && break
+  sleep 1
+done
+jq '.status, .result' <<<"$scan"
+```
+
+When the time is up the answer is still `200`, with the scan as it is. A
+server that is shutting down or already holds 200 waiting requests answers
+early, so keep the short pause between requests.
 
 `POST /v1/scans` takes an optional `Idempotency-Key` header, so a client
 that timed out can retry without starting the scan twice:
@@ -263,6 +279,9 @@ The queue gauges describe the shared queue, so every process reports the
 same value: aggregate them with `max()`, not `sum()`. If Redis is down they
 are left out of the scrape instead of reading as zero.
 
+`GET /v1/scans/{id}` includes the time clients asked to wait, so leave that
+route out of latency alerts.
+
 ## How a scan moves through the system
 
 ```text
@@ -362,6 +381,12 @@ table. A worker that dies mid-retry loses that delivery, which an outbox
 would prevent at the cost of another table and a dispatcher. Since the
 event only says "go look" and carries no result, a receiver that misses
 one can catch up by listing scans with `?status=succeeded,failed`.
+
+**Waiting requests poll the row.** `?wait=` checks the scan's status twice a
+second by primary key, without reading its documents. A pub/sub message
+from the worker would answer a little sooner, but a scan can finish in
+several places, a message can be lost, and the row would have to be checked
+anyway.
 
 ## Security model
 
