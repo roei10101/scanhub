@@ -39,12 +39,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	cmd, args := args[0], args[1:]
-	want := 0
-	if cmd == "reset-password" {
-		want = 1
-	}
-	if len(args) != want {
+	cmd := args[0]
+	var email string // the only argument any command takes
+	if cmd == "reset-password" && len(args) == 2 {
+		email = args[1]
+	} else if cmd == "reset-password" || len(args) != 1 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -79,7 +78,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "migrate":
 		err = migrate(ctx, cfg, log)
 	case "reset-password":
-		err = resetPassword(ctx, cfg, args[0], stdout)
+		err = resetPassword(ctx, cfg, email, stdout)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("exiting", "err", err)
