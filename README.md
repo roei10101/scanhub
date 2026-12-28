@@ -260,6 +260,19 @@ All settings are environment variables.
 `scanhub migrate` applies migrations and exits; Compose runs it before the
 API and worker start.
 
+### Forgotten passwords
+
+scanhub sends no email, so there is no self-service reset. An operator with
+access to the database settings can give an account a temporary password:
+
+```bash
+docker compose run --rm api reset-password dana@example.com
+```
+
+It prints a random password and ends every login of the account. API keys
+keep working, as after a normal password change. Pass the password on over a
+channel you trust and have the user replace it with `POST /v1/auth/password`.
+
 ### Metrics
 
 With `SCANHUB_METRICS_ADDR` set, `scanhub serve` and `scanhub worker` each
@@ -462,7 +475,7 @@ Redis service containers with the real scanners installed, and builds both
 images. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```text
-cmd/scanhub         serve | worker | migrate
+cmd/scanhub         serve | worker | migrate | reset-password
 api/                OpenAPI document (embedded and served)
 internal/api        HTTP handlers and middleware
 internal/auth       bcrypt and JWT
@@ -482,7 +495,8 @@ internal/e2e        API + queue + worker + database together
   already issued; it stays valid for up to `SCANHUB_TOKEN_TTL`. After an
   account is deleted its token has nothing left to read and cannot create
   scans.
-- There is no email delivery, so a forgotten password cannot be reset.
+- There is no email delivery, so only an operator can
+  [reset a forgotten password](#forgotten-passwords).
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
 - Callbacks are signed with one server-wide secret (plus the previous one
