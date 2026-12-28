@@ -99,11 +99,13 @@ func TestInjectevalKnowsEveryDefense(t *testing.T) {
 		t.Skip("injecteval not on PATH")
 	}
 	out, _ := exec.Command(bin, "run", "--model=mock:robust", "--defense=?").CombinedOutput()
-	_, list, ok := strings.Cut(string(out), "choose from ")
-	if !ok {
+	// Up to v0.3.0 the list is argparse's "choose from"; versions that can
+	// combine defenses check the names themselves and say "known:".
+	list := regexp.MustCompile(`(?:choose from|known:) (.*)`).FindSubmatch(out)
+	if list == nil {
 		t.Fatalf("no list of defenses in %q", out)
 	}
-	for _, name := range regexp.MustCompile(`[a-z]+`).FindAllString(list, -1) {
+	for _, name := range regexp.MustCompile(`[a-z]+`).FindAllString(string(list[1]), -1) {
 		if !slices.Contains(defenses, name) {
 			t.Errorf("injecteval has the defense %q, scanhub refuses it", name)
 		}
