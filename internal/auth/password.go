@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 
@@ -35,6 +36,12 @@ func HashPassword(password string) (string, error) {
 		return "", err
 	}
 	return string(h), nil
+}
+
+// NewTemporaryPassword returns a random password with 128 bits of entropy,
+// within the length limits. It is base32, so it can be read out or typed.
+func NewTemporaryPassword() string {
+	return rand.Text()
 }
 
 // CheckPassword compares a password with a stored hash.

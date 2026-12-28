@@ -1,5 +1,5 @@
-// Command scanhub runs the scanhub API server, the scan worker, or the
-// database migrations, depending on its first argument.
+// Command scanhub runs the scanhub API server, the scan worker, the
+// database migrations or a password reset, depending on its first argument.
 package main
 
 import (
@@ -21,10 +21,11 @@ var version = "dev"
 const usage = `usage: scanhub <command>
 
 commands:
-  serve     run the HTTP API
-  worker    run scans from the job queue
-  migrate   apply database migrations and exit
-  version   print the version
+  serve                   run the HTTP API
+  worker                  run scans from the job queue
+  migrate                 apply database migrations and exit
+  reset-password <email>  give an account a temporary password and print it
+  version                 print the version
 
 Configuration is read from SCANHUB_* environment variables; see the README.
 `
@@ -34,11 +35,19 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
+	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	cmd := args[0]
+	cmd, args := args[0], args[1:]
+	want := 0
+	if cmd == "reset-password" {
+		want = 1
+	}
+	if len(args) != want {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
 	switch cmd {
 	case "version":
 		fmt.Fprintln(stdout, "scanhub", version)
@@ -46,7 +55,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
-	case "serve", "worker", "migrate":
+	case "serve", "worker", "migrate", "reset-password":
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -69,6 +78,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = work(ctx, cfg, log)
 	case "migrate":
 		err = migrate(ctx, cfg, log)
+	case "reset-password":
+		err = resetPassword(ctx, cfg, args[0], stdout)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("exiting", "err", err)

@@ -12,6 +12,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `/v1/api-keys`. A key works as a bearer token on the scan endpoints only,
   can expire, and is stored hashed.
 - Migration `0007_api_keys`.
+- `scanhub reset-password <email>` for operators: gives an account whose
+  password was forgotten a temporary one and ends its logins.
 - `GET /v1/scans/{id}?wait=20` holds the response until the scan finishes,
   for up to 20 seconds, so scripts do not have to poll.
 - `GET /v1/scans?view=summary` lists scans without their `input` and

@@ -31,6 +31,16 @@ func TestHashPasswordEnforcesLength(t *testing.T) {
 	}
 }
 
+func TestNewTemporaryPasswordIsAccepted(t *testing.T) {
+	a, b := NewTemporaryPassword(), NewTemporaryPassword()
+	if a == b {
+		t.Fatalf("got %q twice", a)
+	}
+	if _, err := HashPassword(a); err != nil {
+		t.Errorf("%q: %v", a, err)
+	}
+}
+
 func TestCheckPasswordAgainstNothing(t *testing.T) {
 	if err := CheckPasswordAgainstNothing("anything at all"); !errors.Is(err, ErrBadCredentials) {
 		t.Errorf("got %v", err)

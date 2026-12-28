@@ -16,6 +16,9 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"version"}, 0, "scanhub dev", ""},
 		{[]string{"help"}, 0, "commands:", ""},
 		{nil, 2, "", "usage:"},
+		{[]string{"serve", "now"}, 2, "", "usage:"},
+		{[]string{"reset-password"}, 2, "", "usage:"},
+		{[]string{"reset-password", "a@example.com", "b@example.com"}, 2, "", "usage:"},
 		{[]string{"launch"}, 2, "", `unknown command "launch"`},
 	}
 	for _, c := range cases {
