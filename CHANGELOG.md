@@ -23,6 +23,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The worker image ships toolsentry v0.8.0, so a submitted document that
   holds an `instructions` string next to its tools has that scanned too.
+- The worker image ships injecteval v0.4.0. Its canary grader recognizes
+  more ways to encode leaked data, so attack success rates can be higher
+  than with v0.3.0 for the same model.
 
 ### Fixed
 
