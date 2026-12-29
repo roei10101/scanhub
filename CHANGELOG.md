@@ -21,7 +21,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The worker image ships toolsentry v0.7.0, so a submitted document that
+- The worker image ships toolsentry v0.8.0, so a submitted document that
   holds an `instructions` string next to its tools has that scanned too.
 
 ### Fixed
