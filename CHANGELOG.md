@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `injecteval` scans accept combined defenses, such as
+  `"defense": "spotlight+toolguard"`.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

@@ -101,6 +101,9 @@ curl -s localhost:8080/v1/scans -H "Authorization: Bearer $TOKEN" -d '{
 }'
 ```
 
+`defense` also takes a combination such as `spotlight+toolguard`, applied from
+left to right.
+
 To evaluate a real model, set `INJECTEVAL_API_KEY` (and `INJECTEVAL_BASE_URL`
 for a non-OpenAI endpoint) before `docker compose up`.
 

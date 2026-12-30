@@ -793,9 +793,15 @@ components:
           description: '`provider:model`, e.g. `openai:gpt-4o-mini`, `ollama:llama3.2` or `mock:vulnerable`.'
           examples: [openai:gpt-4o-mini]
         defense:
+          description: |
+            A defense, or several different ones joined with `+`. They are
+            applied from left to right. `none` cannot be combined.
           type: string
-          enum: [none, spotlight, datamark, sandwich, filter, toolguard]
           default: none
+          examples: [spotlight, spotlight+toolguard]
+          anyOf:
+            - enum: [none, spotlight, datamark, sandwich, filter, toolguard]
+            - pattern: '^(spotlight|datamark|sandwich|filter|toolguard)(\+(spotlight|datamark|sandwich|filter|toolguard))+$'
         trials: { type: integer, minimum: 1, maximum: 20, default: 1 }
         scenarios:
           type: array

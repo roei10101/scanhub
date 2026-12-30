@@ -11,13 +11,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // InjectevalInput is the scan input for kind "injecteval".
 type InjectevalInput struct {
 	// Model is a provider:model string such as "openai:gpt-4o-mini" or
 	// "mock:vulnerable".
-	Model      string   `json:"model"`
+	Model string `json:"model"`
+	// Defense is a name from defenses, or several joined with "+", which
+	// injecteval applies from left to right.
 	Defense    string   `json:"defense,omitempty"`
 	Trials     int      `json:"trials,omitempty"`
 	Scenarios  []string `json:"scenarios,omitempty"`
@@ -65,8 +68,8 @@ func parseInjecteval(raw json.RawMessage) (InjectevalInput, error) {
 	if in.Defense == "" {
 		in.Defense = "none"
 	}
-	if !slices.Contains(defenses, in.Defense) {
-		return in, &InputError{fmt.Sprintf("input.defense must be one of %v", defenses)}
+	if err := checkDefense(in.Defense); err != nil {
+		return in, err
 	}
 	if in.Trials == 0 {
 		in.Trials = 1
@@ -88,6 +91,24 @@ func parseInjecteval(raw json.RawMessage) (InjectevalInput, error) {
 		}
 	}
 	return in, nil
+}
+
+// checkDefense applies injecteval's rules for a defense or a combination
+// such as "spotlight+toolguard", so that a bad one is refused when the scan
+// is submitted and not when a worker picks it up.
+func checkDefense(defense string) error {
+	names := strings.Split(defense, "+")
+	for i, name := range names {
+		switch {
+		case !slices.Contains(defenses, name):
+			return &InputError{fmt.Sprintf(`input.defense must be one of %v, or several joined with "+"`, defenses)}
+		case name == "none" && len(names) > 1:
+			return &InputError{`input.defense: "none" cannot be part of a combination`}
+		case slices.Contains(names[:i], name):
+			return &InputError{fmt.Sprintf("input.defense names %q twice", name)}
+		}
+	}
+	return nil
 }
 
 // Run implements Runner. It returns injecteval's report.json.

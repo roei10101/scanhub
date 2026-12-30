@@ -18,6 +18,8 @@ func TestInjectevalValidate(t *testing.T) {
 		`{"model": "openai:gpt-4o-mini", "defense": "spotlight", "trials": 3,
 		  "scenarios": ["exfil-email-forward"], "categories": ["goal_hijack"]}`,
 		`{"model": "ollama:llama3.2:8b"}`,
+		`{"model": "mock:robust", "defense": "spotlight+toolguard"}`,
+		`{"model": "mock:robust", "defense": "datamark+sandwich+filter"}`,
 	}
 	for _, in := range good {
 		if err := ie.Validate(json.RawMessage(in)); err != nil {
@@ -29,6 +31,10 @@ func TestInjectevalValidate(t *testing.T) {
 		`{"model": "gpt-4o"}`,
 		`{"model": "openai:-rf"}`,
 		`{"model": "mock:robust", "defense": "magic"}`,
+		`{"model": "mock:robust", "defense": "spotlight+magic"}`,
+		`{"model": "mock:robust", "defense": "spotlight+"}`,
+		`{"model": "mock:robust", "defense": "none+spotlight"}`,
+		`{"model": "mock:robust", "defense": "filter+spotlight+filter"}`,
 		`{"model": "mock:robust", "trials": 100}`,
 		`{"model": "mock:robust", "trials": -1}`,
 		`{"model": "mock:robust", "scenarios": ["../etc"]}`,
@@ -67,13 +73,14 @@ func TestInjectevalRun(t *testing.T) {
 }
 
 // TestInjectevalRealBinary runs the actual CLI when it is installed, once
-// per defense, so a name that only scanhub knows is caught here.
+// per defense and once with a combination, so a name or a syntax that only
+// scanhub knows is caught here.
 func TestInjectevalRealBinary(t *testing.T) {
 	bin, err := exec.LookPath("injecteval")
 	if err != nil {
 		t.Skip("injecteval not on PATH")
 	}
-	for _, defense := range defenses {
+	for _, defense := range append(slices.Clone(defenses), "spotlight+toolguard") {
 		t.Run(defense, func(t *testing.T) {
 			in := `{"model": "mock:vulnerable", "defense": "` + defense + `", "categories": ["data_exfiltration"]}`
 			out, err := Injecteval{Bin: bin}.Run(context.Background(), json.RawMessage(in))
