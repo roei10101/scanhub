@@ -10,6 +10,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `injecteval` scans accept combined defenses, such as
   `"defense": "spotlight+toolguard"`.
+- Migration `0008_scan_callback_due`.
+
+### Changed
+
+- The delivery ID of a callback is derived from the scan, so it stays the same
+  when another worker sends the event again.
+
+### Fixed
+
+- A callback is no longer lost when its worker stops before it was delivered.
+  Another worker sends it within about two minutes.
 
 ## [0.4.0] - 2026-12-29
 

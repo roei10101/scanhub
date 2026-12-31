@@ -527,8 +527,9 @@ webhooks:
         than a few minutes old.
 
         Answer with any 2xx. Timeouts, 408, 429 and 5xx are retried a few
-        times with backoff; other statuses and redirects are not. A retry
-        keeps the same delivery ID, so deduplicate on it.
+        times with backoff; other statuses and redirects are not. The same
+        event can arrive more than once, also from another worker. It keeps
+        its delivery ID, so deduplicate on it.
       security: []
       parameters:
         - name: Scanhub-Signature
