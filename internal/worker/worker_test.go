@@ -27,9 +27,15 @@ import (
 type fakeStore struct {
 	mu    sync.Mutex
 	scans map[uuid.UUID]*store.Scan
+	// due holds the scans whose callback is waiting to be claimed.
+	due map[uuid.UUID]bool
+	// ended lists the scans whose callback needs no further delivery.
+	ended []uuid.UUID
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{scans: map[uuid.UUID]*store.Scan{}} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{scans: map[uuid.UUID]*store.Scan{}, due: map[uuid.UUID]bool{}}
+}
 
 func (f *fakeStore) add(status store.Status) uuid.UUID {
 	f.mu.Lock()
@@ -74,6 +80,7 @@ func (f *fakeStore) CompleteScan(_ context.Context, id uuid.UUID, result json.Ra
 	s, err := f.transition(id, store.StatusRunning, store.StatusSucceeded)
 	if err == nil {
 		s.Result = result
+		f.finished(s)
 	}
 	return err
 }
@@ -84,6 +91,7 @@ func (f *fakeStore) FailScan(_ context.Context, id uuid.UUID, msg string) error 
 	s, err := f.transition(id, store.StatusRunning, store.StatusFailed)
 	if err == nil {
 		s.Error = msg
+		f.finished(s)
 	}
 	return err
 }
@@ -93,6 +101,36 @@ func (f *fakeStore) RequeueScan(_ context.Context, id uuid.UUID) error {
 	defer f.mu.Unlock()
 	_, err := f.transition(id, store.StatusRunning, store.StatusQueued)
 	return err
+}
+
+func (f *fakeStore) finished(s *store.Scan) {
+	now := time.Now()
+	s.FinishedAt = &now
+	if s.CallbackURL != "" {
+		f.due[s.ID] = true
+	}
+}
+
+func (f *fakeStore) ClaimCallbacks(context.Context, time.Duration, int) ([]store.Callback, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.Callback
+	for id := range f.due {
+		s := f.scans[id]
+		out = append(out, store.Callback{
+			URL: s.CallbackURL, ScanID: id, Kind: s.Kind, Status: s.Status,
+			Error: s.Error, Attempts: s.Attempts, FinishedAt: *s.FinishedAt,
+		})
+	}
+	clear(f.due)
+	return out, nil
+}
+
+func (f *fakeStore) FinishCallback(_ context.Context, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, id)
+	return nil
 }
 
 // chanQueue is an in-memory queue and consumer. Delayed jobs are

@@ -1,11 +1,10 @@
 // Package webhook delivers signed notifications to callback URLs that
 // clients attach to their scans.
 //
-// Deliveries are at least once while the sending process is alive: a
-// lost response leads to a retry, so receivers should deduplicate on
-// the DeliveryHeader. A delivery that is still being retried when the
-// process exits is lost; the scan's state in the API stays the source
-// of truth.
+// A lost response leads to a retry, so an event can arrive more than once
+// and receivers should deduplicate on the DeliveryHeader. The package keeps
+// no state: a caller whose events must survive a restart stores them, and
+// sends them again under the same ID.
 package webhook
 
 import (
@@ -18,8 +17,6 @@ import (
 	"io"
 	"net/http"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // Headers sent with every delivery besides SignatureHeader.
@@ -30,16 +27,12 @@ const (
 
 // Event is the JSON body of a delivery.
 type Event struct {
-	// ID identifies the delivery and stays the same across retries.
+	// ID identifies the delivery and has to stay the same whenever the
+	// event is sent again.
 	ID        string    `json:"id"`
 	Type      string    `json:"type"`
 	CreatedAt time.Time `json:"created_at"`
 	Data      any       `json:"data"`
-}
-
-// NewEvent returns an event of the given type with a fresh ID.
-func NewEvent(typ string, data any) Event {
-	return Event{ID: uuid.NewString(), Type: typ, CreatedAt: time.Now().UTC(), Data: data}
 }
 
 // Sender posts events to callback URLs.

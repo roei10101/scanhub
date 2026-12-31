@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
@@ -227,6 +228,41 @@ func TestCallbackAnnouncesFinishedScan(t *testing.T) {
 	s.request("GET", "/v1/scans/"+created.ID, "", http.StatusOK, &now)
 	if now.Status != "succeeded" {
 		t.Errorf("scan is %s when its callback arrived", now.Status)
+	}
+}
+
+// TestCallbackSurvivesCrashedWorker simulates a worker that stored the
+// outcome of a scan and died before it could send the callback.
+func TestCallbackSurvivesCrashedWorker(t *testing.T) {
+	s := newStack(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	got := make(chan string, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get(webhook.EventHeader)
+	}))
+	defer receiver.Close()
+
+	var created scan
+	s.post("/v1/scans", `{"kind": "toolsentry", "input": {"document": []}, "callback_url": "`+receiver.URL+`"}`,
+		http.StatusAccepted, &created)
+	st, id := store.New(s.pool), uuid.MustParse(created.ID)
+	if _, err := st.ClaimScan(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteScan(ctx, id, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	s.startWorker(ctx, "w2")
+	select {
+	case event := <-got:
+		if event != "scan.finished" {
+			t.Errorf("event = %q", event)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the new worker did not send the callback")
 	}
 }
 

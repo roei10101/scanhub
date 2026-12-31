@@ -125,6 +125,66 @@ func TestNoCallbackWithoutURLOrWhenCanceled(t *testing.T) {
 	}
 }
 
+type failingNotifier struct{}
+
+func (failingNotifier) Send(context.Context, string, webhook.Event) error {
+	return errors.New("callback answered 500")
+}
+
+func TestCallbackEndsWhetherOrNotItArrives(t *testing.T) {
+	for name, n := range map[string]Notifier{"delivered": &recordingNotifier{}, "given up": failingNotifier{}} {
+		t.Run(name, func(t *testing.T) {
+			st, q := newFakeStore(), newChanQueue()
+			id := st.addWithCallback(hook)
+			w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{}`), nil
+			}))
+			w.Notifier = n
+
+			w.Process(context.Background(), id.String())
+			w.WaitCallbacks()
+
+			if len(st.ended) != 1 || st.ended[0] != id {
+				t.Errorf("ended callbacks = %v, want %v", st.ended, id)
+			}
+		})
+	}
+}
+
+func TestRunSendsCallbacksLeftByAnotherWorker(t *testing.T) {
+	st, n := newFakeStore(), &recordingNotifier{}
+	id := st.addWithCallback(hook)
+	ctx := context.Background()
+	if _, err := st.ClaimScan(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteScan(ctx, id, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	w := newWorker(st, newChanQueue(), nil)
+	w.Notifier = n
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	w.Run(ctx)
+
+	if len(n.sent) != 1 || n.sent[0].ev.Data.(FinishedScan).ID != id.String() {
+		t.Errorf("sent %+v, want the callback of %s", n.sent, id)
+	}
+}
+
+func TestSameScanGivesTheSameEvent(t *testing.T) {
+	c := store.Callback{ScanID: uuid.New(), Status: store.StatusSucceeded, FinishedAt: time.Now()}
+	first, again := finishedEvent(c), finishedEvent(c)
+	if first != again {
+		t.Errorf("events differ: %+v and %+v", first, again)
+	}
+	c.ScanID = uuid.New()
+	if other := finishedEvent(c); other.ID == first.ID {
+		t.Errorf("two scans share the delivery ID %s", other.ID)
+	}
+}
+
 func TestCallbackDeliveredSignedOverHTTP(t *testing.T) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	type delivery struct {

@@ -28,6 +28,8 @@ type Store interface {
 	CompleteScan(ctx context.Context, id uuid.UUID, result json.RawMessage) error
 	FailScan(ctx context.Context, id uuid.UUID, msg string) error
 	RequeueScan(ctx context.Context, id uuid.UUID) error
+	ClaimCallbacks(ctx context.Context, lease time.Duration, limit int) ([]store.Callback, error)
+	FinishCallback(ctx context.Context, scanID uuid.UUID) error
 }
 
 // Consumer is the subset of queue.Consumer the worker needs.
@@ -107,9 +109,13 @@ func (w *Worker) track(jobID string, stop context.CancelCauseFunc) (untrack func
 }
 
 // Run processes jobs until ctx is canceled, then waits for scans that
-// are already running to finish and for their callbacks to be sent.
+// are already running to finish and for their callbacks to be sent. It also
+// sends the callbacks that a worker which died left behind.
 func (w *Worker) Run(ctx context.Context) {
 	var wg sync.WaitGroup
+	if w.Notifier != nil {
+		wg.Go(func() { w.callbackLoop(ctx) })
+	}
 	for range w.Concurrency {
 		wg.Add(1)
 		go func() {
@@ -211,14 +217,14 @@ func (w *Worker) process(ctx context.Context, jobID string, log *slog.Logger) er
 			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeSucceeded)
-		w.notify(ctx, scan, store.StatusSucceeded, "")
+		w.sendCallbacks(ctx)
 	case scanner.IsPermanent(runErr) || scan.Attempts >= MaxAttempts:
 		log.Warn("scan failed", "err", runErr)
 		if err := w.Store.FailScan(ctx, id, runErr.Error()); err != nil {
 			return dropIfGone(log, err)
 		}
 		w.Metrics.ScanFinished(kind, metrics.OutcomeFailed)
-		w.notify(ctx, scan, store.StatusFailed, runErr.Error())
+		w.sendCallbacks(ctx)
 	default:
 		delay := w.Retry.Delay(scan.Attempts)
 		log.Warn("scan attempt failed, retrying", "err", runErr, "retry_in", delay)

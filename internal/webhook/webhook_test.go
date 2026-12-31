@@ -10,9 +10,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef")
+
+func newEvent(typ string, data any) Event {
+	return Event{ID: uuid.NewString(), Type: typ, CreatedAt: time.Now().UTC(), Data: data}
+}
 
 func testSender() *Sender {
 	return &Sender{Secret: testSecret, Client: NewClient(true), Backoff: time.Millisecond, Timeout: time.Second}
@@ -31,7 +37,7 @@ func TestSendDeliversSignedEvent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ev := NewEvent("scan.finished", payload{ScanID: "abc"})
+	ev := newEvent("scan.finished", payload{ScanID: "abc"})
 	if err := testSender().Send(context.Background(), srv.URL, ev); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -70,7 +76,7 @@ func TestSendSignsWithPreviousSecretDuringRotation(t *testing.T) {
 
 	s := testSender()
 	s.PreviousSecret = previous
-	if err := s.Send(context.Background(), srv.URL, NewEvent("scan.finished", nil)); err != nil {
+	if err := s.Send(context.Background(), srv.URL, newEvent("scan.finished", nil)); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	for _, secret := range [][]byte{testSecret, previous} {
@@ -93,7 +99,7 @@ func TestSendRetriesTransientFailures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := testSender().Send(context.Background(), srv.URL, NewEvent("t", nil)); err != nil {
+	if err := testSender().Send(context.Background(), srv.URL, newEvent("t", nil)); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	if calls.Load() != 3 {
@@ -126,7 +132,7 @@ func TestSendGivesUp(t *testing.T) {
 				w.WriteHeader(tc.status)
 			}))
 			defer srv.Close()
-			if err := testSender().Send(context.Background(), srv.URL, NewEvent("t", nil)); err == nil {
+			if err := testSender().Send(context.Background(), srv.URL, newEvent("t", nil)); err == nil {
 				t.Fatal("Send succeeded")
 			}
 			if calls.Load() != tc.wantCalls {
@@ -143,7 +149,7 @@ func TestGuardRefusesPrivateAddresses(t *testing.T) {
 
 	s := testSender()
 	s.Client = NewClient(false)
-	err := s.Send(context.Background(), srv.URL, NewEvent("t", nil))
+	err := s.Send(context.Background(), srv.URL, newEvent("t", nil))
 	if !errors.Is(err, ErrForbiddenAddress) {
 		t.Fatalf("Send = %v, want ErrForbiddenAddress", err)
 	}
@@ -163,7 +169,7 @@ func TestSendStopsWhenContextEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := s.Send(ctx, srv.URL, NewEvent("t", nil))
+	err := s.Send(ctx, srv.URL, newEvent("t", nil))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Send = %v, want deadline exceeded", err)
 	}
