@@ -260,9 +260,12 @@ func (s *Store) FailScan(ctx context.Context, id uuid.UUID, msg string) error {
 	return s.finish(ctx, id, StatusFailed, nil, msg)
 }
 
+// finish stores the outcome of a running scan. If the scan has a callback,
+// the same update makes it due, so neither exists without the other.
 func (s *Store) finish(ctx context.Context, id uuid.UUID, status Status, result json.RawMessage, msg string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE scans SET status = $2, result = $3, error = nullif($4, ''), finished_at = now()
+		`UPDATE scans SET status = $2, result = $3, error = nullif($4, ''), finished_at = now(),
+		        callback_due_at = CASE WHEN callback_url IS NOT NULL THEN now() END
 		 WHERE id = $1 AND status = 'running'`, id, status, result, msg)
 	if err != nil {
 		return err
