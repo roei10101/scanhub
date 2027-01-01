@@ -223,11 +223,14 @@ a delivery. To rotate the secret without dropped deliveries, set the new
 one as `SCANHUB_CALLBACK_SECRET` and the old one as
 `SCANHUB_CALLBACK_SECRET_PREVIOUS`: every delivery then carries a `v1` for
 each, so receivers can switch at their own pace. Unset the previous secret
-once they have. A delivery is tried up to three times with backoff when it
-times out or gets `408`, `429` or `5xx`. If the worker stops before that is
-done, another one starts the delivery over. Either way the delivery ID stays
-the same, so use it to ignore an event that arrives twice. Canceled scans
-send nothing.
+once they have.
+
+A delivery that times out or gets `408`, `429` or `5xx` is tried three times
+within seconds, then again after about 1, 2, 4, 8 ... minutes and at least
+every four hours, until a day after the scan finished. Any other status ends
+it at once. If a worker stops in the middle, another one starts the delivery
+over. The delivery ID always stays the same, so use it to ignore an event
+that arrives twice. Canceled scans send nothing.
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
 details (`application/problem+json`). Every response carries an
@@ -290,7 +293,7 @@ serve `GET /metrics` on that address, separate from the API port:
 | `scanhub_scan_duration_seconds` | `kind` | Histogram of single attempts |
 | `scanhub_scan_retries_total` | `kind` | Transient failures sent back for another attempt |
 | `scanhub_recovered_jobs_total` | | Jobs taken back from workers that died |
-| `scanhub_callbacks_total` | `outcome` | `delivered` or `failed`, counted once per event after retries |
+| `scanhub_callbacks_total` | `outcome` | `delivered` or `failed`, once per event, and `postponed` each time it is put off for a later try |
 | `scanhub_queue_pending_jobs`, `scanhub_queue_delayed_jobs` | | Read from Redis on each scrape |
 
 The queue gauges describe the shared queue, so every process reports the
@@ -399,9 +402,13 @@ other. Workers claim due callbacks with `FOR UPDATE SKIP LOCKED` and a
 two-minute lease; when a worker dies, the lease runs out and another worker
 sends the same event again. A scan finishes once and has one callback, so a
 column does what a separate outbox table would. Delivery is therefore at
-least once, but not guaranteed: after three failed attempts the event is
+least once, but not guaranteed: a day after the scan finished the event is
 dropped. It only says "go look" and carries no result, so a receiver that was
-down can catch up by listing scans with `?status=succeeded,failed`.
+down for longer can catch up by listing scans with
+`?status=succeeded,failed`. The wait before the next try is the time since
+the scan finished, between a minute and four hours. That doubles the waits
+without storing a counter, and a callback found after an outage of all
+workers is not hammered as if it were new.
 
 **Waiting requests poll the row.** `?wait=` checks the scan's status twice a
 second by primary key, without reading its documents. A pub/sub message
@@ -508,9 +515,9 @@ internal/e2e        API + queue + worker + database together
 - Rate limits are fixed windows per IP or user; there are no long-term
   quotas.
 - Callbacks are signed with one server-wide secret (plus the previous one
-  during a rotation); there are no per-user secrets. A delivery is given up
-  after three attempts within seconds, so a receiver that is down for longer
-  misses it.
+  during a rotation); there are no per-user secrets. A receiver that is
+  down for more than a day misses its events, and there is no way to ask for
+  one again.
 
 ## License
 

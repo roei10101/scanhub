@@ -526,8 +526,9 @@ webhooks:
         accept the delivery if any of them matches. Reject timestamps more
         than a few minutes old.
 
-        Answer with any 2xx. Timeouts, 408, 429 and 5xx are retried a few
-        times with backoff; other statuses and redirects are not. The same
+        Answer with any 2xx. Timeouts, 408, 429 and 5xx are retried with
+        growing waits until a day after the scan finished; other statuses
+        and redirects are not. The same
         event can arrive more than once, also from another worker. It keeps
         its delivery ID, so deduplicate on it.
       security: []
