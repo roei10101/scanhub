@@ -72,7 +72,7 @@ func New() *Metrics {
 		callbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "callbacks_total",
-			Help:      "Scan callbacks after all retries, by outcome (delivered or failed).",
+			Help:      "Scan callbacks by outcome: delivered, postponed for a later try, or failed for good.",
 		}, []string{"outcome"}),
 	}
 	m.reg.MustRegister(
@@ -131,14 +131,18 @@ func (m *Metrics) JobsRecovered(n int) {
 	m.recovered.Add(float64(n))
 }
 
-// CallbackSent counts a callback delivery that ended, after retries.
-func (m *Metrics) CallbackSent(delivered bool) {
+// Outcomes of a callback for CallbackSent. A callback can be postponed
+// several times, but is delivered or fails only once.
+const (
+	CallbackDelivered = "delivered"
+	CallbackPostponed = "postponed"
+	CallbackFailed    = "failed"
+)
+
+// CallbackSent counts one try to deliver a callback.
+func (m *Metrics) CallbackSent(outcome string) {
 	if m == nil {
 		return
-	}
-	outcome := "failed"
-	if delivered {
-		outcome = "delivered"
 	}
 	m.callbacks.WithLabelValues(outcome).Inc()
 }

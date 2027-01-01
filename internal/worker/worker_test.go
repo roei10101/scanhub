@@ -31,10 +31,12 @@ type fakeStore struct {
 	due map[uuid.UUID]bool
 	// ended lists the scans whose callback needs no further delivery.
 	ended []uuid.UUID
+	// postponed maps scans to the delay until their callback is due again.
+	postponed map[uuid.UUID]time.Duration
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{scans: map[uuid.UUID]*store.Scan{}, due: map[uuid.UUID]bool{}}
+	return &fakeStore{scans: map[uuid.UUID]*store.Scan{}, due: map[uuid.UUID]bool{}, postponed: map[uuid.UUID]time.Duration{}}
 }
 
 func (f *fakeStore) add(status store.Status) uuid.UUID {
@@ -130,6 +132,13 @@ func (f *fakeStore) FinishCallback(_ context.Context, id uuid.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ended = append(f.ended, id)
+	return nil
+}
+
+func (f *fakeStore) PostponeCallback(_ context.Context, id uuid.UUID, delay time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.postponed[id] = delay
 	return nil
 }
 

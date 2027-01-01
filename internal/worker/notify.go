@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/roei10101/scanhub/internal/metrics"
 	"github.com/roei10101/scanhub/internal/store"
 	"github.com/roei10101/scanhub/internal/webhook"
 )
@@ -35,7 +36,7 @@ type FinishedScan struct {
 }
 
 // CallbackInterval is how often a worker looks for callbacks that another
-// worker left behind. Its own are sent as soon as their scans finish.
+// worker left behind or that were postponed. Its own are first sent as soon as their scans finish.
 const CallbackInterval = 15 * time.Second
 
 const (
@@ -46,6 +47,24 @@ const (
 	// callbackBatch bounds how many deliveries one look starts.
 	callbackBatch = 20
 )
+
+// A callback whose receiver is down is tried again after as long as has
+// passed since its scan finished, within these bounds. The waits double
+// that way without a stored counter.
+const (
+	callbackMinDelay = time.Minute
+	callbackMaxDelay = 4 * time.Hour
+	// callbackWindow is how long after its scan finished a callback may
+	// still be tried again.
+	callbackWindow = 24 * time.Hour
+)
+
+// callbackDelay returns how long to wait before the next try of a callback
+// whose scan finished age ago, or false when it is time to give up.
+func callbackDelay(age time.Duration) (time.Duration, bool) {
+	delay := min(max(age, callbackMinDelay), callbackMaxDelay)
+	return delay, age+delay <= callbackWindow
+}
 
 // callbackLoop sends due callbacks at once and then every
 // CallbackInterval, until ctx is canceled.
@@ -79,13 +98,25 @@ func (w *Worker) sendCallbacks(ctx context.Context) {
 func (w *Worker) deliver(ctx context.Context, c store.Callback) {
 	ev := finishedEvent(c)
 	log := w.Log.With("scan_id", c.ScanID, "delivery", ev.ID)
-	err := w.Notifier.Send(ctx, c.URL, ev)
-	w.Metrics.CallbackSent(err == nil)
-	if err != nil {
+	if err := w.Notifier.Send(ctx, c.URL, ev); err != nil {
 		// The URL is the client's; log the host only, as paths and
 		// query strings often carry tokens.
-		log.Warn("callback not delivered", "host", hostOf(c.URL), "err", withoutURL(err))
+		log = log.With("host", hostOf(c.URL), "err", withoutURL(err))
+		delay, again := callbackDelay(time.Since(c.FinishedAt))
+		if again && !webhook.IsPermanent(err) {
+			w.Metrics.CallbackSent(metrics.CallbackPostponed)
+			log.Warn("callback not delivered, trying again later", "delay", delay)
+			if err := w.Store.PostponeCallback(ctx, c.ScanID, delay); err != nil {
+				// The claim runs out by itself, which only makes the
+				// next try come at another time.
+				log.Error("callback could not be postponed", "store_err", err)
+			}
+			return
+		}
+		w.Metrics.CallbackSent(metrics.CallbackFailed)
+		log.Warn("callback given up")
 	} else {
+		w.Metrics.CallbackSent(metrics.CallbackDelivered)
 		log.Info("callback delivered")
 	}
 	if err := w.Store.FinishCallback(ctx, c.ScanID); err != nil {

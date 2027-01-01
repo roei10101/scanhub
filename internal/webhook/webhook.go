@@ -60,6 +60,13 @@ type permanentError struct{ err error }
 func (e permanentError) Error() string { return e.err.Error() }
 func (e permanentError) Unwrap() error { return e.err }
 
+// IsPermanent reports whether err, returned by Send, would most likely be
+// the same however long the caller waits before sending the event again.
+func IsPermanent(err error) bool {
+	var perm permanentError
+	return errors.As(err, &perm)
+}
+
 // Send delivers ev to url, retrying network errors, timeouts, 408, 429
 // and 5xx responses. Any other non-2xx answer, including a redirect,
 // ends the delivery at once.
@@ -72,8 +79,7 @@ func (s *Sender) Send(ctx context.Context, url string, ev Event) error {
 	wait := cmp.Or(s.Backoff, time.Second)
 	for i := 1; ; i++ {
 		err = s.attempt(ctx, url, ev, body)
-		var perm permanentError
-		if err == nil || errors.As(err, &perm) || i == attempts {
+		if err == nil || IsPermanent(err) || i == attempts {
 			return err
 		}
 		t := time.NewTimer(wait)

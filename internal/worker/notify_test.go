@@ -125,29 +125,63 @@ func TestNoCallbackWithoutURLOrWhenCanceled(t *testing.T) {
 	}
 }
 
-type failingNotifier struct{}
-
-func (failingNotifier) Send(context.Context, string, webhook.Event) error {
-	return errors.New("callback answered 500")
-}
-
-func TestCallbackEndsWhetherOrNotItArrives(t *testing.T) {
-	for name, n := range map[string]Notifier{"delivered": &recordingNotifier{}, "given up": failingNotifier{}} {
+func TestCallbackAfterASend(t *testing.T) {
+	answer := func(code int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	ok, down, gone := answer(http.StatusOK), answer(http.StatusBadGateway), answer(http.StatusGone)
+	cases := map[string]struct {
+		url  string
+		age  time.Duration
+		want time.Duration // 0 means the callback has ended
+	}{
+		"delivered":                 {ok, 0, 0},
+		"receiver down":             {down, 0, callbackMinDelay},
+		"receiver down for an hour": {down, time.Hour, time.Hour},
+		"receiver down for a day":   {down, 24 * time.Hour, 0},
+		"receiver refuses":          {gone, 0, 0},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			st, q := newFakeStore(), newChanQueue()
-			id := st.addWithCallback(hook)
-			w := newWorker(st, q, runnerFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
-				return json.RawMessage(`{}`), nil
-			}))
-			w.Notifier = n
+			st := newFakeStore()
+			w := newWorker(st, newChanQueue(), nil)
+			w.Notifier = &webhook.Sender{Client: webhook.NewClient(true), Attempts: 1}
+			c := store.Callback{URL: tc.url, ScanID: uuid.New(), FinishedAt: time.Now().Add(-tc.age)}
 
-			w.Process(context.Background(), id.String())
-			w.WaitCallbacks()
+			w.deliver(context.Background(), c)
 
-			if len(st.ended) != 1 || st.ended[0] != id {
-				t.Errorf("ended callbacks = %v, want %v", st.ended, id)
+			delay, postponed := st.postponed[c.ScanID]
+			if ended := len(st.ended) == 1; ended == postponed || postponed != (tc.want > 0) {
+				t.Fatalf("ended = %v, postponed = %v", ended, postponed)
+			}
+			if got := delay.Round(time.Minute); got != tc.want {
+				t.Errorf("postponed by %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCallbackDelaysDoubleAndEnd(t *testing.T) {
+	var age time.Duration
+	var tries int
+	for {
+		delay, again := callbackDelay(age)
+		if !again {
+			break
+		}
+		if delay < callbackMinDelay || delay > callbackMaxDelay {
+			t.Fatalf("delay %v after %v is out of bounds", delay, age)
+		}
+		age += delay
+		tries++
+	}
+	// 1, 2, 4 ... 256 minutes after the scan, then every four hours.
+	if tries != 13 || age > callbackWindow {
+		t.Errorf("%d more tries, the last after %v", tries, age)
 	}
 }
 

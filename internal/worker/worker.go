@@ -30,6 +30,7 @@ type Store interface {
 	RequeueScan(ctx context.Context, id uuid.UUID) error
 	ClaimCallbacks(ctx context.Context, lease time.Duration, limit int) ([]store.Callback, error)
 	FinishCallback(ctx context.Context, scanID uuid.UUID) error
+	PostponeCallback(ctx context.Context, scanID uuid.UUID, delay time.Duration) error
 }
 
 // Consumer is the subset of queue.Consumer the worker needs.

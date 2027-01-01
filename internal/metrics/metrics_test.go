@@ -29,9 +29,10 @@ func TestRecordedValuesAreExported(t *testing.T) {
 	m.ScanRetried("injecteval")
 	m.JobsRecovered(2)
 	m.JobsRecovered(0)
-	m.CallbackSent(true)
-	m.CallbackSent(false)
-	m.CallbackSent(false)
+	m.CallbackSent(CallbackDelivered)
+	m.CallbackSent(CallbackPostponed)
+	m.CallbackSent(CallbackFailed)
+	m.CallbackSent(CallbackFailed)
 
 	out := scrape(t, m)
 	for _, want := range []string{
@@ -42,6 +43,7 @@ func TestRecordedValuesAreExported(t *testing.T) {
 		`scanhub_scan_retries_total{kind="injecteval"} 1`,
 		`scanhub_recovered_jobs_total 2`,
 		`scanhub_callbacks_total{outcome="delivered"} 1`,
+		`scanhub_callbacks_total{outcome="postponed"} 1`,
 		`scanhub_callbacks_total{outcome="failed"} 2`,
 		`go_goroutines`,
 	} {
@@ -58,5 +60,5 @@ func TestNilMetricsIsANoOp(*testing.T) {
 	m.ScanFinished("toolsentry", OutcomeSucceeded)
 	m.ScanRetried("toolsentry")
 	m.JobsRecovered(1)
-	m.CallbackSent(true)
+	m.CallbackSent(CallbackDelivered)
 }
