@@ -136,3 +136,30 @@ func TestFinishCallbackOfADeletedScan(t *testing.T) {
 		t.Errorf("FinishCallback = %v, want nil", err)
 	}
 }
+
+func TestPostponedCallbackComesBackLater(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "postpone@example.com")
+	id := runningScan(t, s, u.ID, callbackHook)
+	if err := s.CompleteScan(ctx, id, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	first := claimCallbacks(t, s, time.Minute, 10)
+	if len(first) != 1 {
+		t.Fatalf("claimed %d callbacks, want 1", len(first))
+	}
+
+	// Shorter than the lease, so it is the postponement that counts.
+	const delay = 300 * time.Millisecond
+	if err := s.PostponeCallback(ctx, id, delay); err != nil {
+		t.Fatal(err)
+	}
+	if got := claimCallbacks(t, s, time.Minute, 10); len(got) != 0 {
+		t.Fatalf("claimed %+v before the delay was over", got)
+	}
+	time.Sleep(delay + 50*time.Millisecond)
+	if again := claimCallbacks(t, s, time.Minute, 10); len(again) != 1 || again[0] != first[0] {
+		t.Errorf("claimed %+v, want %+v again", again, first)
+	}
+}

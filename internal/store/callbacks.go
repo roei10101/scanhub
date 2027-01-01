@@ -22,8 +22,8 @@ type Callback struct {
 // ClaimCallbacks returns up to limit callbacks that are due, the longest
 // waiting first, and postpones each by lease. No other worker gets a
 // claimed callback until then, so lease has to be longer than a delivery
-// takes. End the claim with FinishCallback; if the worker dies first, the
-// callback becomes due again.
+// takes. End the claim with FinishCallback or PostponeCallback; if the
+// worker dies first, the callback becomes due again.
 func (s *Store) ClaimCallbacks(ctx context.Context, lease time.Duration, limit int) ([]Callback, error) {
 	rows, err := s.pool.Query(ctx,
 		`WITH due AS (
@@ -45,5 +45,14 @@ func (s *Store) ClaimCallbacks(ctx context.Context, lease time.Duration, limit i
 // the meantime is not an error.
 func (s *Store) FinishCallback(ctx context.Context, scanID uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `UPDATE scans SET callback_due_at = NULL WHERE id = $1`, scanID)
+	return err
+}
+
+// PostponeCallback ends a claim without giving the callback up: it becomes
+// due again after delay. A scan that was deleted in the meantime is not an
+// error.
+func (s *Store) PostponeCallback(ctx context.Context, scanID uuid.UUID, delay time.Duration) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE scans SET callback_due_at = now() + $2::interval WHERE id = $1`, scanID, delay)
 	return err
 }
