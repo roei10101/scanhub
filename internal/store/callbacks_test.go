@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -161,5 +162,80 @@ func TestPostponedCallbackComesBackLater(t *testing.T) {
 	time.Sleep(delay + 50*time.Millisecond)
 	if again := claimCallbacks(t, s, time.Minute, 10); len(again) != 1 || again[0] != first[0] {
 		t.Errorf("claimed %+v, want %+v again", again, first)
+	}
+}
+
+func TestRedeliverCallback(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "redeliver@example.com")
+	other := newUser(t, s, "other@example.com")
+
+	id := runningScan(t, s, u.ID, callbackHook)
+	if err := s.RedeliverCallback(ctx, u.ID, id); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("running scan: %v, want ErrConflict", err)
+	}
+	if err := s.CompleteScan(ctx, id, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	first := claimCallbacks(t, s, time.Minute, 10)
+	if len(first) != 1 {
+		t.Fatalf("claimed %d callbacks, want 1", len(first))
+	}
+
+	if err := s.PostponeCallback(ctx, id, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RedeliverCallback(ctx, other.ID, id); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("another user's scan: %v, want ErrNotFound", err)
+	}
+	if got := claimCallbacks(t, s, time.Minute, 10); len(got) != 0 {
+		t.Fatalf("claimed %+v, want the postponed callback to keep waiting", got)
+	}
+
+	for _, state := range []string{"postponed", "finished"} {
+		if state == "finished" {
+			if err := s.FinishCallback(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.RedeliverCallback(ctx, u.ID, id); err != nil {
+			t.Fatalf("%s callback: %v", state, err)
+		}
+		if got := claimCallbacks(t, s, time.Minute, 10); len(got) != 1 || got[0] != first[0] {
+			t.Errorf("%s callback: claimed %+v, want %+v again", state, got, first)
+		}
+	}
+}
+
+func TestRedeliverCallbackWithNothingToSend(t *testing.T) {
+	s := store.New(testdb.New(t))
+	ctx := context.Background()
+	u := newUser(t, s, "nothing@example.com")
+
+	plain := runningScan(t, s, u.ID, "")
+	if err := s.CompleteScan(ctx, plain, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	canceled := runningScan(t, s, u.ID, callbackHook)
+	if _, err := s.CancelScan(ctx, u.ID, canceled); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := map[string]struct {
+		id   uuid.UUID
+		want error
+	}{
+		"no callback URL": {plain, store.ErrNoCallback},
+		"canceled":        {canceled, store.ErrConflict},
+		"unknown scan":    {uuid.New(), store.ErrNotFound},
+	}
+	for name, tc := range cases {
+		if err := s.RedeliverCallback(ctx, u.ID, tc.id); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	if got := claimCallbacks(t, s, time.Minute, 10); len(got) != 0 {
+		t.Errorf("claimed %+v, want none", got)
 	}
 }

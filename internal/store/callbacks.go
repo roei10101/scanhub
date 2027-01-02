@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,4 +56,34 @@ func (s *Store) PostponeCallback(ctx context.Context, scanID uuid.UUID, delay ti
 	_, err := s.pool.Exec(ctx,
 		`UPDATE scans SET callback_due_at = now() + $2::interval WHERE id = $1`, scanID, delay)
 	return err
+}
+
+// ErrNoCallback is returned when a callback is asked for again on a scan
+// that was submitted without a callback URL.
+var ErrNoCallback = errors.New("scan has no callback")
+
+// RedeliverCallback makes the callback of a finished scan due now, whether
+// it was delivered, given up or is waiting for a later try. It returns
+// ErrNoCallback for a scan without a callback URL, and ErrConflict for one
+// that is unfinished or canceled and so has nothing to announce.
+func (s *Store) RedeliverCallback(ctx context.Context, userID, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE scans SET callback_due_at = now()
+		 WHERE id = $1 AND user_id = $2 AND callback_url IS NOT NULL
+		   AND status IN ('succeeded', 'failed')`, id, userID)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	var hasURL bool
+	err = s.pool.QueryRow(ctx,
+		`SELECT callback_url IS NOT NULL FROM scans WHERE id = $1 AND user_id = $2`, id, userID).Scan(&hasURL)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	case !hasURL:
+		return ErrNoCallback
+	}
+	return ErrConflict
 }
