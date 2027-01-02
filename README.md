@@ -129,6 +129,7 @@ interactive reference at `/docs`.
 | `GET` | `/v1/scans/{id}?wait=` | One scan with its result; `wait` holds the answer until it finishes |
 | `DELETE` | `/v1/scans/{id}` | Delete a finished scan with its input and result |
 | `POST` | `/v1/scans/{id}/cancel` | Cancel a queued or running scan |
+| `POST` | `/v1/scans/{id}/redeliver` | Send the callback of a finished scan again |
 | `GET` | `/healthz`, `/readyz` | Liveness and readiness probes |
 
 `kind` and `status` take one value, several comma-separated values or a
@@ -232,6 +233,16 @@ it at once. If a worker stops in the middle, another one starts the delivery
 over. The delivery ID always stays the same, so use it to ignore an event
 that arrives twice. Canceled scans send nothing.
 
+After a longer outage, or while testing a receiver, ask for the event again:
+
+```bash
+curl -s -X POST "$API/v1/scans/$id/redeliver" -H "Authorization: Bearer $TOKEN"
+```
+
+The answer is `202`, and a worker sends the same event within about 15
+seconds, even if it was delivered before. Once the scan is more than a day
+old there is one round of three tries and no later one.
+
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
 details (`application/problem+json`). Every response carries an
 `X-Request-ID` that also appears in the logs.
@@ -255,7 +266,7 @@ All settings are environment variables.
 | `SCANHUB_RETRY_BASE_DELAY` | `5s` | First wait before retrying a transient failure |
 | `SCANHUB_RETRY_MAX_DELAY` | `2m` | Cap for the doubling retry wait |
 | `SCANHUB_RATE_AUTH` | `10/1m` | Register, login, refresh and logout calls per client IP; requests that check the password (change, account deletion, new API key) per user |
-| `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user |
+| `SCANHUB_RATE_SCANS` | `60/1h` | Scan submissions per user; requests to send a callback again have a separate budget of the same size |
 | `SCANHUB_CLIENT_IP_HEADER` | | Header from a trusted proxy with the client IP, e.g. `X-Real-IP` |
 | `SCANHUB_RETENTION` | `0` (keep) | Delete finished scans after this long, e.g. `168h` |
 | `SCANHUB_CALLBACK_SECRET` | off | Signs scan callbacks; at least 32 bytes. Unset, `callback_url` is rejected |
@@ -405,7 +416,7 @@ column does what a separate outbox table would. Delivery is therefore at
 least once, but not guaranteed: a day after the scan finished the event is
 dropped. It only says "go look" and carries no result, so a receiver that was
 down for longer can catch up by listing scans with
-`?status=succeeded,failed`. The wait before the next try is the time since
+`?status=succeeded,failed`, or ask for single events again. The wait before the next try is the time since
 the scan finished, between a minute and four hours. That doubles the waits
 without storing a counter, and a callback found after an outage of all
 workers is not hammered as if it were new.
@@ -516,8 +527,8 @@ internal/e2e        API + queue + worker + database together
   quotas.
 - Callbacks are signed with one server-wide secret (plus the previous one
   during a rotation); there are no per-user secrets. A receiver that is
-  down for more than a day misses its events, and there is no way to ask for
-  one again.
+  down for more than a day misses its events and has to
+  [ask for each one again](#callbacks).
 
 ## License
 
