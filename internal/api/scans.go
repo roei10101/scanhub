@@ -377,6 +377,45 @@ func (s *Server) cancelScan(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// redeliverCallback has a worker send the scan's callback again. The answer
+// is 202 because the delivery happens later and may still fail.
+func (s *Server) redeliverCallback(w http.ResponseWriter, r *http.Request) {
+	id, ok := scanID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	err := s.redeliver(ctx, userIDFrom(ctx), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "scan not found")
+	case errors.Is(err, store.ErrNoCallback):
+		writeError(w, http.StatusConflict, "scan was submitted without a callback_url")
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "only scans that succeeded or failed have a callback to send")
+	case errors.Is(err, errCallbacksOff):
+		writeError(w, http.StatusConflict, "callbacks are turned off on this server")
+	case err != nil:
+		s.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+var errCallbacksOff = errors.New("callbacks are turned off")
+
+// redeliver refuses while callbacks are off: no worker would send this one,
+// and it would go out unannounced once they are turned on again.
+func (s *Server) redeliver(ctx context.Context, userID, id uuid.UUID) error {
+	if !s.Callbacks.Enabled {
+		if _, err := s.Store.ScanStatus(ctx, userID, id); err != nil {
+			return err
+		}
+		return errCallbacksOff
+	}
+	return s.Store.RedeliverCallback(ctx, userID, id)
+}
+
 // notifyCanceled asks the workers to stop the scan in case one is
 // running it. The scan may have been queued, or a worker may have
 // claimed it a moment ago, so the message is sent either way; workers

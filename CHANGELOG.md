@@ -11,6 +11,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `injecteval` scans accept combined defenses, such as
   `"defense": "spotlight+toolguard"`.
 - Migration `0008_scan_callback_due`.
+- `POST /v1/scans/{id}/redeliver` sends the callback of a finished scan again,
+  for a receiver that was down for more than a day or lost the event.
 - `scanhub_callbacks_total` has the outcome `postponed`, for a delivery that
   failed and will be tried again later.
 

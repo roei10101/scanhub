@@ -266,6 +266,44 @@ func TestCallbackSurvivesCrashedWorker(t *testing.T) {
 	}
 }
 
+// TestRedeliverSendsTheSameEvent asks for a callback that was given up.
+func TestRedeliverSendsTheSameEvent(t *testing.T) {
+	s := newStack(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	got := make(chan string, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get(webhook.DeliveryHeader)
+	}))
+	defer receiver.Close()
+
+	var created scan
+	s.post("/v1/scans", `{"kind": "toolsentry", "input": {"document": []}, "callback_url": "`+receiver.URL+`"}`,
+		http.StatusAccepted, &created)
+	st, id := store.New(s.pool), uuid.MustParse(created.ID)
+	if _, err := st.ClaimScan(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteScan(ctx, id, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCallback(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+
+	s.post("/v1/scans/"+created.ID+"/redeliver", "", http.StatusAccepted, nil)
+	s.startWorker(ctx, "w1")
+	select {
+	case delivery := <-got:
+		if want := uuid.NewSHA1(id, []byte("scan.finished")).String(); delivery != want {
+			t.Errorf("delivery ID = %q, want %q as for the first delivery", delivery, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the callback was not sent again")
+	}
+}
+
 // TestRecoversJobFromCrashedWorker simulates a worker that took a job
 // and died: the job sits in its processing list, its scan row says
 // running, and there is no heartbeat. Recovery must reset the row and

@@ -489,6 +489,40 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /v1/scans/{id}/redeliver:
+    parameters:
+      - $ref: "#/components/parameters/ScanID"
+    post:
+      tags: [scans]
+      summary: Send the callback of a finished scan again
+      description: |
+        Has a worker send the `scan.finished` event again, within about 15
+        seconds, whether the first delivery arrived, was given up or is
+        waiting for its next try. The event is unchanged and keeps its
+        `Scanhub-Delivery` ID, so a receiver that already handled it will
+        ignore it.
+
+        Within a day after the scan finished, a failed delivery is retried
+        as usual. Later than that it gets one round of three tries. Calls
+        have their own budget per user, as large as the one for submitting
+        scans.
+      operationId: redeliverCallback
+      security: [{ bearerAuth: [] }, { apiKey: [] }]
+      responses:
+        "202":
+          description: The callback is due and will be sent by a worker.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            There is nothing to send: the scan has not finished, was
+            canceled or has no `callback_url`, or the server has callbacks
+            turned off.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /healthz:
     get:
       tags: [health]

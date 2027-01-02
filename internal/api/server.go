@@ -98,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/scans/{id}", s.requireAuth(s.getScan))
 	mux.HandleFunc("DELETE /v1/scans/{id}", s.requireAuth(s.deleteScan))
 	mux.HandleFunc("POST /v1/scans/{id}/cancel", s.requireAuth(s.cancelScan))
+	// Every call makes a worker send requests to a host the client chose.
+	mux.HandleFunc("POST /v1/scans/{id}/redeliver", s.requireAuth(s.limit("redeliver", s.ScanRate, s.byUser, s.redeliverCallback)))
 
 	var h http.Handler = mux
 	h = securityHeaders(h)

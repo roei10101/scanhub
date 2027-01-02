@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/roei10101/scanhub/internal/store"
 )
@@ -343,5 +347,83 @@ func TestDeleteScan(t *testing.T) {
 		if c := ts.do(st.method, st.path, st.token, nil, nil); c != st.want {
 			t.Errorf("%s: status %d, want %d", st.name, c, st.want)
 		}
+	}
+}
+
+func TestRedeliverCallback(t *testing.T) {
+	ts := newTestServer(t)
+	ts.srv.Callbacks = CallbackPolicy{Enabled: true}
+	ts.h = ts.srv.Handler()
+	dana := ts.signup("dana@example.com")
+	eve := ts.signup("eve@example.com")
+	ctx := context.Background()
+
+	submit := func(body any) scanResponse {
+		var sc scanResponse
+		if c := ts.do("POST", "/v1/scans", dana, body, &sc); c != http.StatusAccepted {
+			t.Fatalf("submit: status %d", c)
+		}
+		return sc
+	}
+	finish := func(sc scanResponse) {
+		if _, err := ts.store.ClaimScan(ctx, sc.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.store.CompleteScan(ctx, sc.ID, json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	redeliver := func(sc scanResponse, token string) int {
+		return ts.do("POST", "/v1/scans/"+sc.ID.String()+"/redeliver", token, nil, nil)
+	}
+
+	plain := submit(toolsentryScan)
+	finish(plain)
+	if c := redeliver(plain, dana); c != http.StatusConflict {
+		t.Errorf("scan without a callback: %d, want 409", c)
+	}
+
+	sc := submit(`{"kind": "toolsentry", "input": {"document": []}, "callback_url": "https://hooks.example.com/"}`)
+	if c := redeliver(sc, dana); c != http.StatusConflict {
+		t.Errorf("queued scan: %d, want 409", c)
+	}
+	finish(sc)
+	if err := ts.store.FinishCallback(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := redeliver(sc, eve); c != http.StatusNotFound {
+		t.Errorf("another user: %d, want 404", c)
+	}
+	if c := redeliver(sc, dana); c != http.StatusAccepted {
+		t.Errorf("owner: %d, want 202", c)
+	}
+	due, err := ts.store.ClaimCallbacks(ctx, time.Minute, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].ScanID != sc.ID {
+		t.Errorf("due callbacks = %+v, want the one of %s", due, sc.ID)
+	}
+
+	ts.srv.Callbacks = CallbackPolicy{}
+	if c := redeliver(sc, dana); c != http.StatusConflict {
+		t.Errorf("callbacks off: %d, want 409", c)
+	}
+	if c := redeliver(sc, eve); c != http.StatusNotFound {
+		t.Errorf("callbacks off, another user: %d, want 404", c)
+	}
+}
+
+func TestRedeliverCallbackIsRateLimited(t *testing.T) {
+	ts := newTestServer(t)
+	ts.srv.Limiter = &countingLimiter{n: 1}
+	ts.h = ts.srv.Handler()
+	tok := ts.signup("dana@example.com")
+	path := "/v1/scans/" + uuid.NewString() + "/redeliver"
+	if c := ts.do("POST", path, tok, nil, nil); c != http.StatusNotFound {
+		t.Errorf("first request: %d, want 404", c)
+	}
+	if c := ts.do("POST", path, tok, nil, nil); c != http.StatusTooManyRequests {
+		t.Errorf("second request: %d, want 429", c)
 	}
 }
